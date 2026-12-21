@@ -243,7 +243,7 @@ function renderBoasVindas() {
         'div',
         { class: 'boas-vindas' },
         el('h2', { texto: 'Grave e transcreva suas reuniões do Meet' }),
-        el('p', { texto: 'Tudo fica salvo neste computador: o vídeo (ou só o áudio), a transcrição e uma cópia em Downloads › Reuniões iBPO.' }),
+        el('p', { texto: 'Tudo fica salvo neste computador: o vídeo, a transcrição e uma cópia em Downloads › Reuniões iBPO.' }),
         el(
           'ol',
           { class: 'passos' },
@@ -264,7 +264,7 @@ function renderBoasVindas() {
           'div',
           { class: 'dica' },
           icone('dica'),
-          el('span', { texto: 'Avise os participantes que a reunião está sendo gravada. O botão de chat do gravador escreve esse aviso no chat do Meet para você (dá para deixar automático nos Ajustes).' }),
+          el('span', { texto: 'Avise os participantes que a reunião está sendo gravada. Ao começar a gravar, o balão do gravador tem o botão “Avisar no chat”, que escreve esse aviso no Meet para você (dá para deixar automático nos Ajustes).' }),
         ),
       ),
     ),
@@ -685,7 +685,6 @@ async function apagar(r) {
 async function abrirAjustes() {
   const f = $('#form-ajustes');
   const c = estado.config;
-  f.modo.value = c.modo;
   f.salvarNoPc.checked = c.salvarNoPc;
   f.seuNome.value = c.seuNome;
   f.avisarNoChat.checked = c.avisarNoChat;
@@ -699,7 +698,6 @@ async function salvarAjustes() {
   const f = $('#form-ajustes');
   const config = {
     ...estado.config,
-    modo: f.modo.value === 'audio' ? 'audio' : 'video',
     salvarNoPc: f.salvarNoPc.checked,
     seuNome: f.seuNome.value.trim(),
     avisarNoChat: f.avisarNoChat.checked,

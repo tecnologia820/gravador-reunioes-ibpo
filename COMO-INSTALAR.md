@@ -1,6 +1,6 @@
 # Gravador de Reuniões iBPO
 
-Grava as reuniões do Google Meet (vídeo e áudio, ou só o áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet.
+Grava as reuniões do Google Meet (vídeo e áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet.
 
 ## Instalar (uma vez só, 2 minutos)
 
@@ -19,13 +19,13 @@ Pronto. Abre uma página de boas-vindas. Se você já estava com o Meet aberto, 
 
 ## Gravar uma reunião
 
-1. Entre na reunião do Meet. O botão da iBPO aparece no canto de baixo, à esquerda (dá para arrastar pelos pontinhos).
-2. Escolha **vídeo** (câmera) ou **só áudio** (microfone) e clique em **Gravar**.
+1. Entre na reunião do Meet. O botão da iBPO aparece no canto de baixo, à esquerda (dá para arrastar pela logo).
+2. Clique em **Gravar**.
 3. O Chrome pergunta se pode compartilhar a guia. Deixe ligado **Compartilhar áudio da guia** e clique em **Compartilhar**.
 4. As legendas do Meet ligam sozinhas: a transcrição sai delas. Deixe-as ligadas até o fim.
 5. Para terminar, é só **sair da reunião** (ou clicar em **Parar**). A gravação é salva sozinha.
 
-Enquanto grava, o botão mostra o tempo e quantas falas já foram transcritas. O botão de balão escreve no chat do Meet um aviso de que a reunião está sendo gravada. Avise os participantes: é uma questão de transparência e de LGPD.
+Enquanto grava, o botão mostra o tempo, e o ícone de legenda fica verde enquanto a transcrição corre (passe o mouse para ver quantas falas já foram). Ao começar, o balão do gravador tem o botão **Avisar no chat**, que escreve no chat do Meet que a reunião está sendo gravada. Avise os participantes: é uma questão de transparência e de LGPD.
 
 > Não clique em "Parar de compartilhar" na faixa do Chrome: isso encerra a gravação.
 
@@ -34,15 +34,15 @@ Enquanto grava, o botão mostra o tempo e quantas falas já foram transcritas. O
 Clique no ícone da iBPO na barra do Chrome. Em **Minhas reuniões** você tem:
 
 - todas as gravações, por dia, com busca por título, pessoa ou qualquer coisa dita;
-- o vídeo (ou áudio) com a transcrição ao lado: clique numa fala para ir àquele momento;
+- o vídeo com a transcrição ao lado: clique numa fala para ir àquele momento;
 - **Copiar para resumir na I.A.**: copia a transcrição com um pedido de resumo (dores, decisões, próximos passos e pontos para a passagem de bastão). Cole no ChatGPT, Claude ou Gemini;
-- **Baixar** o vídeo, o áudio ou a transcrição (.txt).
+- **Baixar** o vídeo ou a transcrição (.txt).
 
 Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuniões iBPO** (vídeo `.webm`, que abre no próprio Chrome ou no VLC, e transcrição `.txt`). Dá para desligar isso nos Ajustes (engrenagem).
 
 ## Espaço no computador
 
-- Vídeo: cerca de **500 MB por hora**. Só áudio: cerca de **45 MB por hora**. Escolha o padrão nos Ajustes.
+- Cerca de **500 MB por hora** de reunião.
 - Em uma reunião antiga, **Mais › Liberar espaço** apaga o vídeo de dentro do Chrome e mantém a transcrição (a cópia em Downloads continua).
 
 ## Se algo der errado

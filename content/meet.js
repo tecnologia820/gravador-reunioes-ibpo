@@ -46,12 +46,6 @@
       render();
     }
   });
-  function salvarConfig(parcial) {
-    config = { ...config, ...parcial };
-    chrome.storage.local.set({ config }).catch(() => {});
-    render();
-  }
-
   // ---------------------------------------------------- leitura do Meet
 
   const ROTULO_SAIR = /sair da chamada|leave call|salir de la llamada|sair da reunião/i;
@@ -324,11 +318,9 @@
 
   // ---------------------------------------------------------- gravação
 
-  function escolherFormato(modo) {
-    const opcoes =
-      modo === 'audio'
-        ? ['audio/webm;codecs=opus', 'audio/webm']
-        : ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
+  // Sempre vídeo e áudio (o modo "só áudio" saiu na 1.0.2; as reuniões antigas nele continuam abrindo).
+  function escolherFormato() {
+    const opcoes = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
     return opcoes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
   }
 
@@ -341,7 +333,6 @@
     render();
     balao('info', 'Na janela do Chrome, deixe ligado “Compartilhar áudio da guia” e clique em Compartilhar.', 0);
 
-    const modo = config.modo === 'audio' ? 'audio' : 'video';
     let ctx = null;
     try {
       ctx = new AudioContext(); // criado no clique, para o Chrome deixar tocar
@@ -352,10 +343,7 @@
     let tela;
     try {
       tela = await navigator.mediaDevices.getDisplayMedia({
-        video:
-          modo === 'audio'
-            ? { width: { max: 320 }, height: { max: 240 }, frameRate: { max: 1 } }
-            : { width: { max: 1280 }, height: { max: 720 }, frameRate: { ideal: 15, max: 15 } },
+        video: { width: { max: 1280 }, height: { max: 720 }, frameRate: { ideal: 15, max: 15 } },
         audio: { suppressLocalAudioPlayback: false, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         preferCurrentTab: true,
         selfBrowserSurface: 'include',
@@ -403,14 +391,14 @@
       }
       const [video] = tela.getVideoTracks();
       const faixas = [...destino.stream.getAudioTracks()];
-      if (modo === 'video' && video) faixas.unshift(video);
-      const mime = escolherFormato(modo);
+      if (video) faixas.unshift(video);
+      const mime = escolherFormato();
       const gravador = new MediaRecorder(new MediaStream(faixas), {
         ...(mime ? { mimeType: mime } : {}),
-        ...(modo === 'video' ? { videoBitsPerSecond: 1_000_000 } : {}),
+        videoBitsPerSecond: 1_000_000,
         audioBitsPerSecond: 96_000,
       });
-      Object.assign(g, { id: crypto.randomUUID(), inicio: Date.now(), modo, mime: gravador.mimeType || mime, gravador, tela, mic, ctx });
+      Object.assign(g, { id: crypto.randomUUID(), inicio: Date.now(), modo: 'video', mime: gravador.mimeType || mime, gravador, tela, mic, ctx });
 
       gravador.ondataavailable = (ev) => {
         if (ev.data && ev.data.size) enviarPedaco(ev.data);
@@ -428,12 +416,14 @@
       g.estado = 'gravando';
       g.timers.push(setInterval(tique, 700), setInterval(enviarFalas, 2500));
       ligarLegendasSePreciso(true);
+      // O aviso no chat fica no balão (o painel só tem o essencial); nos Ajustes dá para deixar automático.
       balao(
         mic ? 'sucesso' : 'erro',
         mic
           ? 'Gravando. As legendas do Meet foram ligadas: é delas que sai a transcrição.'
           : 'Gravando, mas sem o seu microfone: a sua voz pode não entrar no arquivo (a transcrição continua).',
-        mic ? 6000 : 0,
+        mic ? 10000 : 0,
+        config.avisarNoChat ? null : { texto: 'Avisar no chat', acao: () => avisarNoChatComRetorno() },
       );
       if (config.avisarNoChat) setTimeout(() => avisarNoChatComRetorno(), 1500);
     } catch (e) {
@@ -654,15 +644,10 @@
 
   const SVG = 'http://www.w3.org/2000/svg';
   const ICONES = {
-    alca: 'M9 6a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0 6a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0 6a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm9-12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0 6a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0 6a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z',
-    video: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z',
-    mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z',
-    lista: 'M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z',
     parar: 'M7 7h10v10H7z',
     certo: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
     legenda:
       'M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM11 11H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z',
-    chat: 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM6 9h12v2H6zm8 5H6v-2h8zm4-6H6V6h12z',
     fechar: 'M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z',
   };
 
@@ -695,13 +680,14 @@
     :host { all: initial; }
     * { box-sizing: border-box; font-family: "Google Sans", Roboto, "Segoe UI", Arial, sans-serif; }
     .caixa { position: relative; }
-    .painel { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 6px 0 2px; border-radius: 22px;
+    .painel { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 4px; border-radius: 20px;
       background: rgba(32,33,36,.96); color: #e8eaed; font-size: 13px; font-weight: 500; user-select: none;
       box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.08); }
-    .alca { width: 18px; height: 32px; display: grid; place-items: center; color: #80868b; cursor: grab; border-radius: 8px; touch-action: none; }
-    .alca:active { cursor: grabbing; }
-    .alca svg { fill: currentColor; }
-    .marca { font-weight: 800; font-size: 15px; letter-spacing: -.4px; color: #fff; padding: 0 6px 0 0; line-height: 1; }
+    /* A logo é a alça: arrastar por ela muda o painel de lugar. */
+    .marca { display: inline-flex; align-items: center; height: 32px; padding: 0 6px 0 9px; border-radius: 16px;
+      font-weight: 800; font-size: 15px; letter-spacing: -.4px; color: #fff; line-height: 1; cursor: grab; touch-action: none; }
+    .marca:hover { background: rgba(255,255,255,.06); }
+    .marca:active { cursor: grabbing; }
     .marca b { color: #4d8dff; }
     button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
       border-radius: 16px; color: inherit; white-space: nowrap; transition: background-color .15s, color .15s; }
@@ -711,18 +697,15 @@
     .gravar:hover { background: #2a77ff; }
     .ponto { width: 10px; height: 10px; border-radius: 50%; background: #ff5147; flex: none; }
     .gravar .ponto { box-shadow: 0 0 0 2px #fff; }
-    .modo { display: inline-flex; background: rgba(255,255,255,.07); border-radius: 16px; padding: 2px; }
-    .modo button { height: 28px; width: 32px; padding: 0; justify-content: center; border-radius: 14px; color: #9aa0a6; }
-    .modo button[aria-checked="true"] { background: rgba(138,180,248,.22); color: #d2e3fc; }
-    .rec { display: inline-flex; align-items: center; gap: 8px; padding: 0 8px 0 6px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; }
+    .rec { display: inline-flex; align-items: center; gap: 8px; padding: 0 4px 0 2px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; }
     .pulsa { animation: pulsa 1.4s ease-in-out infinite; }
     @keyframes pulsa { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
-    .legendas { color: #bdc1c6; font-weight: 500; }
+    .legendas { color: #9aa0a6; font-weight: 500; }
+    .legendas.so-icone { width: 32px; padding: 0; justify-content: center; }
     .legendas[data-situacao="ok"] { color: #81c995; }
-    .legendas[data-situacao="desligadas"], .legendas[data-situacao="sem-leitura"] { color: #fdd663; }
-    .legendas:hover, .aviso:hover, .biblioteca:hover, .modo button:hover, .abrir-salva:hover { background: rgba(255,255,255,.08); }
-    .aviso, .biblioteca { width: 32px; padding: 0; justify-content: center; color: #bdc1c6; }
-    .parar { background: rgba(242,139,130,.16); color: #f6aea9; font-weight: 600; }
+    .legendas[data-situacao="desligadas"], .legendas[data-situacao="sem-leitura"] { color: #fdd663; background: rgba(253,214,99,.1); }
+    .legendas:hover, .abrir-salva:hover { background: rgba(255,255,255,.08); }
+    .parar { background: rgba(242,139,130,.16); color: #f6aea9; font-weight: 600; padding: 0 12px 0 9px; }
     .parar:hover { background: rgba(242,139,130,.28); }
     .ok { color: #81c995; gap: 6px; align-items: center; padding: 0 6px; font-weight: 600; }
     .ok svg { fill: currentColor; }
@@ -771,23 +754,15 @@
     ui.painel = el(
       'div',
       { class: 'painel', 'data-estado': 'pronto', role: 'toolbar', 'aria-label': 'Gravador de reuniões iBPO' },
-      (ui.alca = el('span', { class: 'alca', title: 'Arraste para mudar de lugar' }, icone('alca', 16))),
-      el('span', { class: 'marca', 'aria-hidden': 'true' }, 'i', el('b', { texto: 'bpo' })),
-      (ui.gravar = el('button', { class: 'gravar so-pronto', title: 'Gravar e transcrever esta reunião', onclick: () => comecar() }, el('span', { class: 'ponto' }), 'Gravar')),
-      el(
-        'div',
-        { class: 'modo so-pronto', role: 'radiogroup', 'aria-label': 'O que gravar' },
-        (ui.modoVideo = el('button', { role: 'radio', title: 'Gravar vídeo e áudio', onclick: () => salvarConfig({ modo: 'video' }) }, icone('video', 17))),
-        (ui.modoAudio = el('button', { role: 'radio', title: 'Gravar só o áudio (arquivo bem menor)', onclick: () => salvarConfig({ modo: 'audio' }) }, icone('mic', 17))),
-      ),
+      // Só o essencial, como o tl;dv: a logo (que arrasta) e Gravar. "Minhas reuniões" abre pelo ícone da extensão.
+      (ui.alca = el('span', { class: 'marca', title: 'Gravador de Reuniões iBPO · arraste para mudar de lugar' }, 'i', el('b', { texto: 'bpo' }))),
+      (ui.gravar = el('button', { class: 'gravar so-pronto', title: 'Gravar o vídeo e transcrever esta reunião', onclick: () => comecar() }, el('span', { class: 'ponto' }), 'Gravar')),
       el('span', { class: 'espera so-espera' }, el('span', { class: 'giro' }), (ui.textoEspera = el('span', { texto: 'Confirme no Chrome…' }))),
       el('span', { class: 'rec so-gravando' }, el('span', { class: 'ponto pulsa' }), (ui.tempo = el('span', { texto: '00:00' }))),
-      (ui.legendas = el('button', { class: 'legendas so-gravando', onclick: () => aoClicarLegendas() }, icone('legenda', 17), (ui.textoLegendas = el('span')))),
-      el('button', { class: 'aviso so-gravando', title: 'Avisar no chat que a reunião está sendo gravada', onclick: () => avisarNoChatComRetorno() }, icone('chat', 17)),
+      (ui.legendas = el('button', { class: 'legendas so-gravando so-icone', onclick: () => aoClicarLegendas() }, icone('legenda', 17), (ui.textoLegendas = el('span', { hidden: true })))),
       el('button', { class: 'parar so-gravando', title: 'Parar e salvar', onclick: () => parar('parou') }, icone('parar', 16), 'Parar'),
       el('span', { class: 'ok so-salva' }, icone('certo', 17), 'Salva'),
       el('button', { class: 'abrir-salva so-salva', onclick: () => abrirReunioes(g.id) }, 'Abrir'),
-      el('button', { class: 'biblioteca', title: 'Minhas reuniões', onclick: () => abrirReunioes(null) }, icone('lista', 18)),
     );
     ui.balao = el(
       'div',
@@ -850,33 +825,30 @@
     ui.balao.classList.toggle('embaixo', host.getBoundingClientRect().top < 150);
   }
 
-  const TEXTOS_LEGENDA = {
+  // Situação da transcrição: no painel, só o ícone (verde = transcrevendo); texto curto só quando precisa de ação.
+  const DICAS_LEGENDA = {
     ok: (n) => `Transcrevendo · ${n} ${n === 1 ? 'fala' : 'falas'}`,
-    esperando: () => 'Aguardando falas…',
-    desligadas: () => 'Legendas desligadas · ligar',
-    'sem-leitura': () => 'Não consigo ler as legendas',
+    esperando: () => 'Aguardando falas nas legendas do Meet',
+    desligadas: () => 'Legendas desligadas: clique para ligar',
+    'sem-leitura': () => 'Não consigo ler as legendas: clique para copiar um diagnóstico e mandar ao suporte',
   };
+  const TEXTOS_LEGENDA = { desligadas: 'Ligar legendas', 'sem-leitura': 'Sem leitura' };
 
   function render() {
     if (!ui) return;
     ui.painel.dataset.estado = g.estado;
-    const audio = config.modo === 'audio';
-    ui.modoVideo.setAttribute('aria-checked', String(!audio));
-    ui.modoAudio.setAttribute('aria-checked', String(audio));
-    ui.gravar.title = audio ? 'Gravar o áudio e transcrever esta reunião' : 'Gravar vídeo e áudio e transcrever esta reunião';
     ui.textoEspera.textContent = g.estado === 'iniciando' ? 'Confirme no Chrome…' : 'Salvando…';
     if (g.estado === 'gravando') {
       ui.tempo.textContent = C.formatarTempo(Date.now() - g.inicio);
       const s = situacaoDasLegendas();
       const n = [...g.falas.values()].filter((f) => f.texto).length;
+      const texto = TEXTOS_LEGENDA[s] || '';
       ui.legendas.dataset.situacao = s;
-      ui.textoLegendas.textContent = TEXTOS_LEGENDA[s](n);
-      ui.legendas.title =
-        s === 'sem-leitura'
-          ? 'Clique para copiar um diagnóstico e mandar ao suporte'
-          : s === 'desligadas'
-            ? 'Clique para ligar as legendas do Meet'
-            : 'A transcrição sai das legendas do Meet';
+      ui.legendas.classList.toggle('so-icone', !texto);
+      ui.textoLegendas.hidden = !texto;
+      ui.textoLegendas.textContent = texto;
+      ui.legendas.title = DICAS_LEGENDA[s](n);
+      ui.legendas.setAttribute('aria-label', DICAS_LEGENDA[s](n));
     }
   }
 
