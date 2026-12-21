@@ -114,3 +114,44 @@ test('versões e caminhos da atualização', () => {
     assert.ok(!C.caminhoSeguro(ruim), ruim);
   }
 });
+
+test('título automático é trocado por quem estava na reunião, ou pela hora', () => {
+  assert.equal(C.tituloEhAutomatico('Reunião abc-defg-hij', 'abc-defg-hij'), true);
+  assert.equal(C.tituloEhAutomatico('Reunião', ''), true);
+  assert.equal(C.tituloEhAutomatico('Proposta Cliente X', 'abc-defg-hij'), false);
+  assert.equal(C.tituloPelasPessoas(['Você', 'Ana Souza']), 'Reunião com Ana Souza');
+  assert.equal(C.tituloPelasPessoas(['Luciana Melo', 'Ana Souza', 'Bruno Lima'], 'Luciana Melo'), 'Reunião com Ana Souza e Bruno Lima');
+  assert.equal(C.tituloPelasPessoas(['Ana', 'Bruno', 'Carla', 'Davi', 'Você']), 'Reunião com Ana, Bruno e mais 2');
+  assert.equal(C.tituloPelasPessoas(['Você']), '');
+  const inicio = new Date(2026, 11, 21, 14, 5).getTime();
+  assert.equal(C.tituloParaMostrar({ titulo: 'Reunião abc-defg-hij', codigo: 'abc-defg-hij', participantes: ['Você', 'Ana Souza'], inicio }), 'Reunião com Ana Souza');
+  assert.equal(C.tituloParaMostrar({ titulo: 'Reunião abc-defg-hij', codigo: 'abc-defg-hij', participantes: [], inicio }), 'Reunião das 14:05');
+  assert.equal(C.tituloParaMostrar({ titulo: 'Kickoff Acme', codigo: 'abc-defg-hij', participantes: ['Ana'], inicio }), 'Kickoff Acme');
+  // o que a pessoa escreveu fica, mesmo parecendo automático
+  assert.equal(C.tituloParaMostrar({ titulo: 'Reunião', tituloEditado: true, participantes: ['Ana'], inicio }), 'Reunião');
+});
+
+test('filtros por período e por pessoa', () => {
+  const agora = new Date(2026, 11, 21, 15, 0).getTime(); // domingo, 21/12/2026
+  const em = (d, h = 10) => new Date(2026, 11, d, h).getTime();
+  const reunioes = [
+    { id: 'hoje', inicio: em(21, 9), participantes: ['Ana', 'Você'] },
+    { id: 'ontem', inicio: em(20), participantes: ['Bruno'] },
+    { id: 'semana', inicio: em(15, 0), participantes: ['Ana'] },
+    { id: 'velha', inicio: em(14, 23), participantes: ['Ana'] },
+    { id: 'novembro', inicio: new Date(2026, 10, 30, 18).getTime(), participantes: ['Carla'] },
+  ];
+  const ids = (f) => C.filtrarReunioes(reunioes, f, agora).map((r) => r.id);
+  assert.deepEqual(ids({}), ['hoje', 'ontem', 'semana', 'velha', 'novembro']);
+  assert.deepEqual(ids({ periodo: 'hoje' }), ['hoje']);
+  assert.deepEqual(ids({ periodo: '7dias' }), ['hoje', 'ontem', 'semana']);
+  assert.deepEqual(ids({ periodo: 'mes' }), ['hoje', 'ontem', 'semana', 'velha']);
+  assert.deepEqual(ids({ periodo: 'mes-passado' }), ['novembro']);
+  assert.deepEqual(ids({ periodo: 'datas', de: '2026-12-14', ate: '2026-12-15' }), ['semana', 'velha']);
+  assert.deepEqual(ids({ periodo: 'datas', de: '2026-12-15', ate: '2026-12-14' }), ['semana', 'velha'], 'datas trocadas');
+  assert.deepEqual(ids({ periodo: 'datas', de: '2026-12-20' }), ['hoje', 'ontem']);
+  assert.deepEqual(ids({ periodo: 'datas' }), ['hoje', 'ontem', 'semana', 'velha', 'novembro'], 'sem datas = tudo');
+  assert.deepEqual(ids({ pessoa: 'Ana' }), ['hoje', 'semana', 'velha']);
+  assert.deepEqual(ids({ periodo: '7dias', pessoa: 'Ana' }), ['hoje', 'semana']);
+  assert.deepEqual(C.pessoasDasReunioes(reunioes), ['Ana', 'Bruno', 'Carla']);
+});

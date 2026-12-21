@@ -108,7 +108,7 @@ async function guardarFalas(id, falas) {
   avisarTelas(id);
 }
 
-async function finalizar(id, { motivo, duracaoMs } = {}) {
+async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
   const r = await db.lerReuniao(id);
   if (!r || r.status === 'pronta') return r;
   const pedacos = await db.lerPedacos(id);
@@ -120,19 +120,32 @@ async function finalizar(id, { motivo, duracaoMs } = {}) {
     if (novo) await db.salvarPedaco(id, pedacos[0].seq, novo);
   }
   const falas = await db.lerFalas(id);
+  const { config } = await chrome.storage.local.get('config').catch(() => ({}));
+  const pessoas = C.participantes(falas);
   const pronta = await db.atualizarReuniao(id, (x) => ({
     ...x,
+    titulo: tituloFinal(x, titulo, pessoas, config?.seuNome),
     status: 'pronta',
     fim: x.inicio + duracao,
     duracaoMs: duracao,
     motivoDoFim: motivo || 'parou',
     totalFalas: falas.length,
-    participantes: C.participantes(falas),
+    participantes: pessoas,
     tamanho: pedacos.reduce((s, p) => s + (p.tamanho || p.blob.size || 0), 0),
     semMidia: !pedacos.length,
   }));
   avisarTelas(id);
   return pronta;
+}
+
+// O nome do evento lido ao parar vale mais que o do começo (ele só aparece depois de entrar);
+// sem ele, a reunião leva o nome de quem estava nela (ou a hora), não o código da sala.
+// O que a pessoa escreveu nunca é trocado.
+function tituloFinal(r, tituloAoParar, pessoas, seuNome) {
+  if (r.tituloEditado || !C.tituloEhAutomatico(r.titulo, r.codigo)) return r.titulo;
+  const visto = String(tituloAoParar || '').trim().slice(0, 200);
+  if (visto && !C.tituloEhAutomatico(visto, r.codigo)) return visto;
+  return C.tituloParaMostrar({ ...r, participantes: pessoas }, seuNome);
 }
 
 // Fecha o que ficou "gravando" sem sinal (aba ou Chrome fechados no meio).
@@ -198,7 +211,14 @@ async function salvarNoPc(id) {
 chrome.downloads.onChanged.addListener(async (delta) => {
   if (!delta.state || delta.state.current === 'in_progress') return;
   if (!(await chrome.offscreen.hasDocument())) return;
-  const andamento = await chrome.downloads.search({ state: 'in_progress', byExtensionId: chrome.runtime.id }).catch(() => []);
+  // "byExtensionId" não é filtro aceito pelo downloads.search (o Chrome recusa a consulta
+  // inteira, de forma síncrona): busca os em andamento e filtra os nossos aqui.
+  let andamento;
+  try {
+    andamento = (await chrome.downloads.search({ state: 'in_progress' })).filter((d) => d.byExtensionId === chrome.runtime.id);
+  } catch {
+    return; // sem saber, não fecha: fechar no meio de um download o interromperia
+  }
   if (!andamento.length) chrome.offscreen.closeDocument().catch(() => {});
 });
 
@@ -241,7 +261,7 @@ chrome.runtime.onConnect.addListener((porta) => {
       marcarAba(tabId, false);
       const id = reuniaoId;
       enfileirar(async () => {
-        const r = await finalizar(id, { motivo: msg.motivo, duracaoMs: msg.duracaoMs });
+        const r = await finalizar(id, { motivo: msg.motivo, duracaoMs: msg.duracaoMs, titulo: msg.titulo });
         responder({ tipo: 'salva', id, totalFalas: r?.totalFalas || 0 });
         await salvarNoPc(id).catch((e) => console.warn('[Gravador] cópia no PC', e));
       });

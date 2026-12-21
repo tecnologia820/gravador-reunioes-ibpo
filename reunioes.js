@@ -16,6 +16,7 @@ const estado = {
   id: null,
   falas: [],
   busca: '',
+  filtros: { periodo: '', de: '', ate: '', pessoa: '' },
   buscaNaReuniao: '',
   textos: null, // Map reuniaoId → texto das falas, para a busca geral
   urlMidia: null,
@@ -98,6 +99,14 @@ async function copiar(texto, mensagem) {
   } catch {
     aviso('Não consegui copiar. Tente de novo com a janela em foco.');
   }
+}
+
+// --------------------------------------------------------- reuniões
+
+// Reuniões sem nome do evento aparecem com o nome de quem estava (ou a hora), não com o código da sala.
+async function lerReunioes() {
+  const reunioes = await db.listarReunioes();
+  return reunioes.map((r) => ({ ...r, titulo: C.tituloParaMostrar(r, estado.config.seuNome) }));
 }
 
 // ------------------------------------------------------------ busca
@@ -199,16 +208,62 @@ function itemDaLista(r) {
   return item;
 }
 
+// ----------------------------------------------------------- filtros
+
+function filtrosAtivos() {
+  const f = estado.filtros;
+  return Boolean(f.pessoa || (f.periodo && (f.periodo !== 'datas' || f.de || f.ate)));
+}
+
+function preencherPessoas() {
+  const select = $('#filtro-pessoa');
+  const pessoas = C.pessoasDasReunioes(estado.reunioes, estado.config.seuNome);
+  const escolhida = estado.filtros.pessoa;
+  if (escolhida && !pessoas.includes(escolhida)) pessoas.unshift(escolhida);
+  const atuais = [...select.options].slice(1).map((o) => o.value);
+  if (atuais.join('\n') !== pessoas.join('\n')) {
+    select.replaceChildren(el('option', { value: '', texto: 'Todas as pessoas' }), ...pessoas.map((p) => el('option', { value: p, texto: p })));
+  }
+  select.value = escolhida;
+  select.disabled = !pessoas.length;
+  select.title = pessoas.length ? 'Só as reuniões com esta pessoa' : 'As pessoas aparecem aqui quando a transcrição traz os nomes';
+}
+
+function mostrarFiltros(total, achadas) {
+  const f = estado.filtros;
+  $('#filtro-periodo').classList.toggle('ativo', Boolean(f.periodo));
+  $('#filtro-pessoa').classList.toggle('ativo', Boolean(f.pessoa));
+  $('#filtro-datas').hidden = f.periodo !== 'datas';
+  const algo = filtrosAtivos() || Boolean(estado.busca);
+  $('#filtros-resumo').hidden = !algo || !total;
+  $('#filtros-contagem').textContent = `${achadas} de ${total} ${total === 1 ? 'reunião' : 'reuniões'}`;
+  $('#limpar-filtros').hidden = !filtrosAtivos();
+}
+
+function limparFiltros() {
+  estado.filtros = { periodo: '', de: '', ate: '', pessoa: '' };
+  $('#filtro-periodo').value = '';
+  $('#filtro-de').value = '';
+  $('#filtro-ate').value = '';
+  renderLista();
+}
+
 function renderLista() {
   const lista = $('#lista');
   lista.replaceChildren();
+  preencherPessoas();
   if (!estado.reunioes.length) {
+    mostrarFiltros(0, 0);
     lista.append(el('div', { class: 'lista-vazia', texto: 'Nenhuma reunião gravada ainda.' }));
     return;
   }
-  const filtradas = estado.busca ? estado.reunioes.filter((r) => C.casaBusca(textoDaBusca(r), estado.busca)) : estado.reunioes;
+  const noPeriodo = C.filtrarReunioes(estado.reunioes, estado.filtros);
+  const filtradas = estado.busca ? noPeriodo.filter((r) => C.casaBusca(textoDaBusca(r), estado.busca)) : noPeriodo;
+  mostrarFiltros(estado.reunioes.length, filtradas.length);
   if (!filtradas.length) {
-    lista.append(el('div', { class: 'lista-vazia', texto: `Nada encontrado para “${estado.busca}”.` }));
+    const texto = estado.busca ? `Nada encontrado para “${estado.busca}”${filtrosAtivos() ? ' com esses filtros' : ''}.` : 'Nenhuma reunião com esses filtros.';
+    lista.append(el('div', { class: 'lista-vazia', texto }));
+    if (filtrosAtivos()) lista.append(el('button', { class: 'botao lista-limpar', type: 'button', onclick: limparFiltros }, 'Limpar filtros'));
     return;
   }
   let grupo = '';
@@ -455,7 +510,40 @@ function menuMais(r) {
     ),
   );
   detalhes.append(el('summary', { class: 'botao', title: 'Mais opções' }, icone('mais'), 'Mais'), el('div', { class: 'menu' }, itens));
+  detalhes.addEventListener('toggle', () => detalhes.open && posicionarMenu(detalhes));
   return detalhes;
+}
+
+// Parte da tela em que o elemento aparece: a janela recortada por cada painel que esconde o que
+// passa da borda (a coluna do vídeo na tela larga, o corpo da reunião na estreita).
+function areaVisivel(elemento) {
+  const a = { esquerda: 0, cima: 0, direita: innerWidth, baixo: innerHeight };
+  for (let p = elemento.parentElement; p && p !== document.body; p = p.parentElement) {
+    const s = getComputedStyle(p);
+    if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+    const r = p.getBoundingClientRect();
+    a.esquerda = Math.max(a.esquerda, r.left);
+    a.cima = Math.max(a.cima, r.top);
+    a.direita = Math.min(a.direita, r.right);
+    a.baixo = Math.min(a.baixo, r.bottom);
+  }
+  return a;
+}
+
+// O menu abre para o lado e para a direção em que cabe inteiro (era o que cortava "Liberar
+// espaço" e "Apagar reunião" com o "Mais" à esquerda). Se não couber nem embaixo nem em cima,
+// abre embaixo e a tela rola até ele.
+function posicionarMenu(detalhes) {
+  const menu = detalhes.querySelector('.menu');
+  if (!menu) return;
+  menu.classList.remove('a-direita', 'para-cima');
+  const area = areaVisivel(detalhes);
+  const botao = detalhes.getBoundingClientRect();
+  const { width, height } = menu.getBoundingClientRect();
+  if (botao.left + width > area.direita - 8 && botao.right - width >= area.esquerda + 8) menu.classList.add('a-direita');
+  const cabeEmbaixo = botao.bottom + 6 + height <= area.baixo - 8;
+  if (!cabeEmbaixo && botao.top - 6 - height >= area.cima + 8) menu.classList.add('para-cima');
+  else if (!cabeEmbaixo) menu.scrollIntoView({ block: 'nearest' });
 }
 
 function falaAtualIndice(ms) {
@@ -597,7 +685,7 @@ async function renomear(titulo) {
   const r = atual();
   const limpo = String(titulo || '').trim();
   if (!r || !limpo || limpo === r.titulo) return;
-  await db.atualizarReuniao(r.id, (x) => ({ ...x, titulo: limpo }));
+  await db.atualizarReuniao(r.id, (x) => ({ ...x, titulo: limpo, tituloEditado: true }));
   r.titulo = limpo;
   renderLista();
   aviso('Título salvo.');
@@ -672,7 +760,7 @@ async function apagar(r) {
   liberarMidia();
   estado.id = null;
   estado.textos = null;
-  estado.reunioes = await db.listarReunioes();
+  estado.reunioes = await lerReunioes();
   renderLista();
   if (estado.reunioes[0]) await selecionar(estado.reunioes[0].id);
   else renderBoasVindas();
@@ -727,7 +815,7 @@ async function conferirFaixaDeAtualizacao() {
 // ---------------------------------------------------------- recarga
 
 async function recarregar() {
-  estado.reunioes = await db.listarReunioes();
+  estado.reunioes = await lerReunioes();
   estado.textos = null;
   if (estado.busca) await garantirTextos();
   renderLista();
@@ -759,6 +847,23 @@ $('#busca').addEventListener('input', (e) => {
     renderLista();
   }, 180);
 });
+
+$('#filtro-periodo').addEventListener('change', (e) => {
+  estado.filtros.periodo = e.target.value;
+  if (e.target.value === 'datas') setTimeout(() => $('#filtro-de').focus(), 0);
+  renderLista();
+});
+$('#filtro-pessoa').addEventListener('change', (e) => {
+  estado.filtros.pessoa = e.target.value;
+  renderLista();
+});
+for (const [id, chave] of [['#filtro-de', 'de'], ['#filtro-ate', 'ate']]) {
+  $(id).addEventListener('change', (e) => {
+    estado.filtros[chave] = e.target.value;
+    renderLista();
+  });
+}
+$('#limpar-filtros').addEventListener('click', limparFiltros);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !/input|textarea/i.test(document.activeElement?.tagName || '')) {
@@ -792,7 +897,7 @@ async function iniciar() {
   const { config } = await chrome.storage.local.get('config');
   estado.config = { ...C.CONFIG_PADRAO, ...(config || {}) };
   await chrome.runtime.sendMessage({ tipo: 'conferir' }).catch(() => {});
-  estado.reunioes = await db.listarReunioes();
+  estado.reunioes = await lerReunioes();
   renderLista();
   const doLink = location.hash.slice(1);
   const id = estado.reunioes.some((r) => r.id === doLink) ? doLink : params.has('boas-vindas') ? null : estado.reunioes[0]?.id;

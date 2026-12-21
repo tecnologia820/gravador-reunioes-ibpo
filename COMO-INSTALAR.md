@@ -33,7 +33,8 @@ Enquanto grava, o botão mostra o tempo, e o ícone de legenda fica verde enquan
 
 Clique no ícone da iBPO na barra do Chrome. Em **Minhas reuniões** você tem:
 
-- todas as gravações, por dia, com busca por título, pessoa ou qualquer coisa dita;
+- todas as gravações, por dia, com a busca no alto (título, pessoa ou qualquer coisa dita) e filtros por período (hoje, 7 dias, este mês, mês passado ou entre datas) e por pessoa;
+- o nome da reunião vem do evento do Google Agenda; sem evento, ela leva o nome de quem estava ("Reunião com Ana Souza"). Clique no título para trocar;
 - o vídeo com a transcrição ao lado: clique numa fala para ir àquele momento;
 - **Copiar para resumir na I.A.**: copia a transcrição com um pedido de resumo (dores, decisões, próximos passos e pontos para a passagem de bastão). Cole no ChatGPT, Claude ou Gemini;
 - **Baixar** o vídeo ou a transcrição (.txt).

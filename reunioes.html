@@ -35,7 +35,38 @@
     </div>
 
     <main class="corpo">
-      <aside class="lista" id="lista" aria-label="Reuniões gravadas"></aside>
+      <aside class="coluna-lista" aria-label="Reuniões gravadas">
+        <div class="filtros" role="group" aria-label="Filtrar reuniões">
+          <div class="filtros-linha">
+            <label class="filtro">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14z" /></svg>
+              <select id="filtro-periodo" aria-label="Período">
+                <option value="">Qualquer data</option>
+                <option value="hoje">Hoje</option>
+                <option value="7dias">Últimos 7 dias</option>
+                <option value="mes">Este mês</option>
+                <option value="mes-passado">Mês passado</option>
+                <option value="datas">Entre datas…</option>
+              </select>
+            </label>
+            <label class="filtro">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" /></svg>
+              <select id="filtro-pessoa" aria-label="Pessoa">
+                <option value="">Todas as pessoas</option>
+              </select>
+            </label>
+          </div>
+          <div class="filtros-datas" id="filtro-datas" hidden>
+            <label>De <input type="date" id="filtro-de" /></label>
+            <label>até <input type="date" id="filtro-ate" /></label>
+          </div>
+          <div class="filtros-resumo" id="filtros-resumo" hidden>
+            <span id="filtros-contagem"></span>
+            <button type="button" id="limpar-filtros" class="link">Limpar filtros</button>
+          </div>
+        </div>
+        <div class="lista" id="lista"></div>
+      </aside>
       <section class="detalhe" id="detalhe" aria-live="polite"></section>
     </main>
 

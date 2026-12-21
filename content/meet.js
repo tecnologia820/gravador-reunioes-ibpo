@@ -133,9 +133,20 @@
     return achados;
   }
 
+  // O nome do evento do Google Agenda aparece no canto de baixo do Meet só DEPOIS de entrar
+  // (por isso ele é lido de novo ao parar). O Meet não tem seletor estável: vale o primeiro
+  // que trouxer um texto diferente do código da sala.
   function tituloDoMeet() {
-    const el = document.querySelector('[data-meeting-title]');
-    return el ? el.getAttribute('data-meeting-title') : '';
+    const codigo = C.codigoDaSala(location.href);
+    const candidatos = [
+      document.querySelector('[data-meeting-title]')?.getAttribute('data-meeting-title'),
+      document.querySelector('.u6vdEc')?.textContent,
+    ];
+    for (const t of candidatos) {
+      const limpo = String(t || '').replace(/\s+/g, ' ').trim();
+      if (limpo && limpo.toLowerCase() !== codigo && limpo.length <= 200) return limpo;
+    }
+    return '';
   }
 
   // ------------------------------------------------------- estado
@@ -480,7 +491,8 @@
     const motivo = g.motivo || 'parou';
     const duracaoMs = Date.now() - g.inicio;
     enviarFalas();
-    enfileirar(() => postar({ tipo: 'fim', motivo, duracaoMs }));
+    const { titulo } = dadosDaReuniao();
+    enfileirar(() => postar({ tipo: 'fim', motivo, duracaoMs, titulo }));
     soltarMidia(g.tela, g.mic, g.ctx);
     // Se o service worker não responder, ele mesmo fecha a gravação depois.
     setTimeout(() => {
