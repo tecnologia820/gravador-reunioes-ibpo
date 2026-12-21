@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Gravador de Reuniões iBPO",
   "short_name": "Reuniões iBPO",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Grava as reuniões do Google Meet neste computador e transcreve tudo o que foi falado.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApP/eGs+tI4elOW34djqeuuvTPkXSjgiT2TWoklaTH50vpUBqhoid0QKM+r/utA49hCYUzpQwQXRjg7Prh7AF+QSU0h0M1/nmp07fa4LL7OOHKvSwxA5PdbmqRbh1XDtSM5SjZ6FdyuyOu4de101uVPUy7u5eebeKYpwd1/wnghIz4FKOJHy6gKt+5i20YX6Wv38ZDQ9IDJ561vMFVge20mQrh2sFebksyhOdPfBCm4oxWKgfB0z8GFda/rnq2zADUlpdBPHVrJ5wU6zMVuPE/FKsTBqjmKk90FCxOG3ovW9uvUuOyST+4ZlmOLlXLWZHkBo30zraFcDpeUWnLxmhMwIDAQAB",
   "minimum_chrome_version": "120",

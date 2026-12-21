@@ -87,7 +87,9 @@
 
   function legendasLigadas() {
     const b = botaoDeLegendas();
-    return b ? b.getAttribute('aria-pressed') === 'true' : Boolean(regiaoDeLegendas());
+    if (b) return b.getAttribute('aria-pressed') === 'true';
+    // sem o botão, só a área "Legendas" conta: o bloco interno usado na leitura pode existir com elas desligadas
+    return [...document.querySelectorAll('[role="region"][aria-label]')].some((r) => ROTULO_LEGENDA.test(r.getAttribute('aria-label')));
   }
 
   function ligarLegendas() {
@@ -319,9 +321,9 @@
   }
 
   function situacaoDasLegendas() {
-    if (!legendasLigadas()) return 'desligadas';
     const n = [...g.falas.values()].filter((f) => f.texto).length;
     if (n) return 'ok';
+    if (!legendasLigadas()) return botaoDeLegendas() ? 'desligadas' : 'sem-botao';
     const regiao = regiaoDeLegendas();
     const temTexto = regiao && C.linhasUteis(regiao.innerText).join(' ').length > 40;
     if (temTexto && Date.now() - g.inicio > 60000) return 'sem-leitura';
@@ -334,6 +336,92 @@
   function escolherFormato() {
     const opcoes = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
     return opcoes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  }
+
+  // O gravador do Chrome só fecha um trecho quando tem imagem nova E som novo. Com a tela parada
+  // (câmeras desligadas, aba escondida, janela minimizada) a captura da guia não manda quadro
+  // nenhum, e ele segura a reunião inteira na memória da aba até o fim: quem saía da chamada e
+  // fechava a aba na hora ficava só com os primeiros segundos do vídeo. Aqui, sem imagem nova
+  // há quase 1 segundo, o último quadro é repetido, e os pedaços seguem indo de 4 em 4 segundos.
+  function manterImagemAndando(trilha) {
+    const semRepetidor = { trilha, parar() {} };
+    if (!trilha || typeof MediaStreamTrackProcessor !== 'function' || typeof MediaStreamTrackGenerator !== 'function') return semRepetidor;
+    let leitor;
+    let gerador;
+    let escritor;
+    try {
+      leitor = new MediaStreamTrackProcessor({ track: trilha }).readable.getReader();
+      gerador = new MediaStreamTrackGenerator({ kind: 'video' });
+      escritor = gerador.writable.getWriter();
+    } catch (e) {
+      console.warn(LOG, 'repetidor de quadros', e);
+      return semRepetidor;
+    }
+    gerador.contentHint = trilha.contentHint;
+    let vivo = true;
+    let ultimo = null; // cópia do último quadro, para repetir
+    let tempo = -1; // timestamp (µs) do último quadro escrito
+    let escritoEm = 0;
+    let lousa = null;
+    let repetidos = 0;
+    // A cópia é desenhada do zero: um clone do quadro levaria junto a hora da captura antiga, e o
+    // gravador do Chrome travava de vez com a imagem "voltando no tempo".
+    const copiaDoUltimo = (timestamp) => {
+      const largura = ultimo.displayWidth;
+      const altura = ultimo.displayHeight;
+      if (!lousa || lousa.width !== largura || lousa.height !== altura) lousa = new OffscreenCanvas(largura, altura);
+      lousa.getContext('2d').drawImage(ultimo, 0, 0, largura, altura);
+      return new VideoFrame(lousa, { timestamp });
+    };
+    const escrever = (quadro) => {
+      // o tempo nunca volta: um quadro real que chega logo depois de uma repetição vai para depois dela
+      if (quadro.timestamp <= tempo) {
+        const ajustado = new VideoFrame(quadro, { timestamp: tempo + 1000 });
+        quadro.close();
+        quadro = ajustado;
+      }
+      tempo = quadro.timestamp;
+      escritoEm = performance.now();
+      escritor.write(quadro).catch(() => quadro.close());
+    };
+    const timer = setInterval(() => {
+      if (!vivo || !ultimo || performance.now() - escritoEm < 900) return;
+      try {
+        escrever(copiaDoUltimo(tempo + Math.round((performance.now() - escritoEm) * 1000)));
+        repetidos++;
+      } catch (e) {
+        console.warn(LOG, 'repetidor de quadros', e);
+      }
+    }, 1000);
+    const parar = () => {
+      if (!vivo) return;
+      vivo = false;
+      if (repetidos) console.info(LOG, `imagem parada: ${repetidos} quadros repetidos`);
+      clearInterval(timer);
+      ultimo?.close();
+      ultimo = null;
+      leitor.cancel().catch(() => {});
+      gerador.stop();
+    };
+    (async () => {
+      try {
+        for (;;) {
+          const { value: quadro, done } = await leitor.read();
+          if (done) break;
+          if (!vivo) {
+            quadro.close();
+            break;
+          }
+          ultimo?.close();
+          ultimo = quadro.clone();
+          escrever(quadro);
+        }
+      } catch (e) {
+        if (vivo) console.warn(LOG, 'repetidor de quadros', e);
+      }
+      parar();
+    })();
+    return { trilha: gerador, parar };
   }
 
   // Versão leve (540p, 3 quadros/s, ~25 MB por hora) gravada junto com a normal: é a que fica
@@ -350,15 +438,17 @@
       await imagem.applyConstraints({ frameRate: { max: L.quadros } }).catch(() => {});
     }
     imagem.contentHint = 'text'; // tela compartilhada: nitidez antes de movimento
+    const repetidor = manterImagemAndando(imagem);
     let rec;
     try {
-      rec = new MediaRecorder(new MediaStream(faixas), { mimeType: mime, videoBitsPerSecond: L.videoBps, audioBitsPerSecond: L.audioBps });
+      rec = new MediaRecorder(new MediaStream([repetidor.trilha, faixas[1]]), { mimeType: mime, videoBitsPerSecond: L.videoBps, audioBitsPerSecond: L.audioBps });
     } catch (e) {
+      repetidor.parar();
       faixas.forEach((x) => x.stop());
       throw e;
     }
     let seq = 0;
-    const leve = { rec, faixas, mime: rec.mimeType || mime };
+    const leve = { rec, faixas, repetidor, mime: rec.mimeType || mime };
     leve.parou = new Promise((ok) => {
       rec.onstop = ok;
       rec.onerror = (ev) => {
@@ -388,6 +478,7 @@
   }
 
   function soltarVersaoLeve() {
+    g.leve?.repetidor.parar();
     g.leve?.faixas.forEach((t) => t.stop());
   }
 
@@ -458,7 +549,13 @@
       }
       const [video] = tela.getVideoTracks();
       const faixas = [...destino.stream.getAudioTracks()];
-      if (video) faixas.unshift(video);
+      // a versão leve recebe a imagem original (ela mesma a reduz e passa pelo repetidor dela)
+      g.repetidor = manterImagemAndando(video);
+      if (video) faixas.unshift(g.repetidor.trilha);
+      // Sem som novo o gravador também segura tudo: o áudio do Chrome não pode ficar suspenso.
+      ctx.onstatechange = () => {
+        if (g.ctx === ctx && ctx.state === 'suspended' && (g.estado === 'gravando' || g.estado === 'iniciando')) ctx.resume().catch(() => {});
+      };
       const mime = escolherFormato();
       const gravador = new MediaRecorder(new MediaStream(faixas), {
         ...(mime ? { mimeType: mime } : {}),
@@ -466,9 +563,12 @@
         audioBitsPerSecond: 96_000,
       });
       Object.assign(g, { id: crypto.randomUUID(), inicio: Date.now(), modo: 'video', mime: gravador.mimeType || mime, gravador, tela, mic, ctx });
+      g.ultimoPedacoEm = Date.now();
 
       gravador.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size) enviarPedaco(ev.data);
+        if (!ev.data || !ev.data.size) return;
+        g.ultimoPedacoEm = Date.now();
+        enviarPedaco(ev.data);
       };
       gravador.onstop = () => pararVersaoLeve().then(encerrar);
       gravador.onerror = (ev) => {
@@ -501,6 +601,7 @@
     } catch (e) {
       console.error(LOG, e);
       soltarVersaoLeve();
+      g.repetidor?.parar();
       soltarMidia(tela, mic, ctx);
       g.estado = 'pronto';
       balao('erro', `Não consegui começar a gravar (${e?.message || e}).`);
@@ -510,6 +611,12 @@
 
   function tique() {
     if (g.estado !== 'gravando') return;
+    if (g.ctx?.state === 'suspended') g.ctx.resume().catch(() => {});
+    const parado = Date.now() - g.ultimoPedacoEm;
+    if (parado > 15000 && !g.avisouParado) {
+      g.avisouParado = true;
+      console.warn(LOG, `nenhum pedaço do vídeo há ${Math.round(parado / 1000)} s (imagem ${g.repetidor?.trilha?.readyState}, áudio ${g.ctx?.state})`);
+    } else if (parado < 15000) g.avisouParado = false;
     const mudo = microfoneMudo();
     if (g.ganhoMic) g.ganhoMic.gain.value = mudo === true ? 0 : 1; // mudo no Meet = mudo na gravação
     try {
@@ -518,8 +625,26 @@
       console.warn(LOG, 'legendas', e);
     }
     ligarLegendasSePreciso(false);
+    informarLegendas();
     render();
   }
+
+  // O que aconteceu com as legendas fica guardado na reunião: sem falas, a tela diz o porquê.
+  function informarLegendas() {
+    const situacao = situacaoDasLegendas();
+    if (situacao === g.legendasInformadas) return;
+    g.legendasInformadas = situacao;
+    enfileirar(async () => postar({ tipo: 'legendas', situacao }));
+  }
+
+  // Saiu da chamada e fechou a aba na hora: o último pedaço (até 4 s de vídeo) ainda está indo para
+  // o gravador. Nesse instante, em geral menos de 1 segundo, o Chrome pergunta antes de fechar.
+  addEventListener('beforeunload', (e) => {
+    if (g.estado === 'parando' || (g.estado === 'salvando' && !g.entregue)) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 
   function parar(motivo) {
     if (g.estado !== 'gravando') return;
@@ -555,8 +680,12 @@
     const duracaoMs = Date.now() - g.inicio;
     enviarFalas();
     const { titulo } = dadosDaReuniao();
-    enfileirar(() => postar({ tipo: 'fim', motivo, duracaoMs, titulo }));
+    // "entregue" = o último pedaço e o fim já foram para o gravador: até lá, fechar a aba pergunta antes
+    enfileirar(() => postar({ tipo: 'fim', motivo, duracaoMs, titulo })).then(() => {
+      if (g.id === id) g.entregue = true;
+    });
     soltarVersaoLeve();
+    g.repetidor?.parar();
     soltarMidia(g.tela, g.mic, g.ctx);
     // Se o service worker não responder, ele mesmo fecha a gravação depois.
     setTimeout(() => {
@@ -968,6 +1097,28 @@
   window.addEventListener('resize', () => aplicarPosicao());
 
   // ------------------------------------------------- vigia da chamada
+
+  // Clicou em "Sair da chamada": confere de 250 em 250 ms por 5 s, em vez de esperar o vigia (até 2 s).
+  // Quem sai e fecha a aba na hora fica com o vídeo até o fim; enquanto o último pedaço vai para o
+  // gravador, fechar a aba pergunta antes (beforeunload, acima).
+  const SAIR = /sair da chamada|encerrar (a )?chamada|leave call|end call|salir de la llamada|finalizar la llamada/i;
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (g.estado !== 'gravando') return;
+      const botao = e.target?.closest?.('button, [role="button"], [role="menuitem"]');
+      if (!botao || !SAIR.test(botao.getAttribute('aria-label') || botao.textContent || '')) return;
+      const ate = Date.now() + 5000;
+      const conferir = setInterval(() => {
+        if (g.estado !== 'gravando' || Date.now() > ate) clearInterval(conferir);
+        else if (!estaNaChamada()) {
+          clearInterval(conferir);
+          parar('saiu');
+        }
+      }, 250);
+    },
+    true,
+  );
 
   let foraDaChamada = 0;
   setInterval(() => {

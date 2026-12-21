@@ -6,6 +6,7 @@
 import './lib/comum.js';
 import * as db from './lib/db.js';
 import { atualizacaoConfigurada } from './lib/atualizacao.js';
+import { converterParaLeve, conferirArquivo, pedacosDoArquivo, pedacosDosBlobs } from './lib/versao-leve.js';
 
 const C = globalThis.GravadorComum;
 const $ = (seletor) => document.querySelector(seletor);
@@ -46,6 +47,7 @@ const ICONES = {
   alerta: 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z',
   certo: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
   dica: 'M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z',
+  importar: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
 };
 
 function icone(nome) {
@@ -254,7 +256,15 @@ function renderLista() {
   preencherPessoas();
   if (!estado.reunioes.length) {
     mostrarFiltros(0, 0);
-    lista.append(el('div', { class: 'lista-vazia', texto: 'Nenhuma reunião gravada ainda.' }));
+    lista.append(
+      el('div', { class: 'lista-vazia', texto: 'Nenhuma reunião gravada ainda.' }),
+      el(
+        'div',
+        { class: 'lista-vazia-importar' },
+        el('span', { texto: 'Reinstalou o gravador? As reuniões salvas em Downloads › Reuniões iBPO voltam para cá.' }),
+        el('button', { class: 'botao', type: 'button', onclick: () => importar() }, icone('importar'), 'Importar reuniões'),
+      ),
+    );
     return;
   }
   const noPeriodo = C.filtrarReunioes(estado.reunioes, estado.filtros);
@@ -504,6 +514,18 @@ function menuMais(r) {
   const detalhes = el('details', { class: 'mais' });
   const fechar = () => (detalhes.open = false);
   const itens = [];
+  if (C.precisaDaLeve(r)) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), gerarLeve([r.id])) },
+        'Gerar versão leve',
+        el('small', {
+          texto: `Gravada antes da versão leve: cria aqui no computador a cópia em 540p (cerca de 20 vezes menor). ${C.DIAS_COM_VIDEO_COMPLETO} dias depois da reunião, fica só ela.`,
+        }),
+      ),
+    );
+  }
   if (!r.semMidia && !r.soLeve && r.tamanhoLeve > 0) {
     itens.push(
       el(
@@ -539,37 +561,38 @@ function menuMais(r) {
   return detalhes;
 }
 
-// Parte da tela em que o elemento aparece: a janela recortada por cada painel que esconde o que
-// passa da borda (a coluna do vídeo na tela larga, o corpo da reunião na estreita).
-function areaVisivel(elemento) {
-  const a = { esquerda: 0, cima: 0, direita: innerWidth, baixo: innerHeight };
-  for (let p = elemento.parentElement; p && p !== document.body; p = p.parentElement) {
-    const s = getComputedStyle(p);
-    if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
-    const r = p.getBoundingClientRect();
-    a.esquerda = Math.max(a.esquerda, r.left);
-    a.cima = Math.max(a.cima, r.top);
-    a.direita = Math.min(a.direita, r.right);
-    a.baixo = Math.min(a.baixo, r.bottom);
-  }
-  return a;
-}
-
-// O menu abre para o lado e para a direção em que cabe inteiro (era o que cortava "Liberar
-// espaço" e "Apagar reunião" com o "Mais" à esquerda). Se não couber nem embaixo nem em cima,
-// abre embaixo e a tela rola até ele.
+// O menu abre preso à janela (position: fixed), embaixo do botão se couber, senão em cima; se
+// não couber de jeito nenhum (tela baixa), ocupa a altura que há e rola. Assim nenhum painel com
+// rolagem corta "Liberar espaço" ou "Apagar reunião", como acontecia com o "Mais" perto da borda.
 function posicionarMenu(detalhes) {
   const menu = detalhes.querySelector('.menu');
   if (!menu) return;
-  menu.classList.remove('a-direita', 'para-cima');
-  const area = areaVisivel(detalhes);
-  const botao = detalhes.getBoundingClientRect();
-  const { width, height } = menu.getBoundingClientRect();
-  if (botao.left + width > area.direita - 8 && botao.right - width >= area.esquerda + 8) menu.classList.add('a-direita');
-  const cabeEmbaixo = botao.bottom + 6 + height <= area.baixo - 8;
-  if (!cabeEmbaixo && botao.top - 6 - height >= area.cima + 8) menu.classList.add('para-cima');
-  else if (!cabeEmbaixo) menu.scrollIntoView({ block: 'nearest' });
+  const margem = 8;
+  menu.classList.add('solto');
+  Object.assign(menu.style, { left: '0px', top: '0px', maxHeight: '' });
+  const botao = detalhes.querySelector('summary').getBoundingClientRect();
+  const { width } = menu.getBoundingClientRect();
+  let { height } = menu.getBoundingClientRect();
+  let left = botao.left;
+  if (left + width > innerWidth - margem) left = botao.right - width;
+  left = Math.max(margem, Math.min(left, innerWidth - margem - width));
+  let top;
+  if (botao.bottom + 6 + height <= innerHeight - margem) top = botao.bottom + 6;
+  else if (botao.top - 6 - height >= margem) top = botao.top - 6 - height;
+  else {
+    height = Math.min(height, innerHeight - 2 * margem);
+    menu.style.maxHeight = `${height}px`;
+    top = Math.max(margem, Math.min(botao.bottom + 6, innerHeight - margem - height));
+  }
+  Object.assign(menu.style, { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` });
 }
+
+// Preso à janela, o menu não acompanha a rolagem: fecha ao rolar ou mudar o tamanho da tela.
+function fecharMenus(e) {
+  for (const d of document.querySelectorAll('details.mais[open]')) if (!e || !d.contains(e.target)) d.open = false;
+}
+document.addEventListener('scroll', fecharMenus, true);
+window.addEventListener('resize', () => fecharMenus());
 
 function falaAtualIndice(ms) {
   const itens = estado.itensDeFala;
@@ -630,7 +653,7 @@ function renderFalas() {
         'li',
         { class: 'transcricao-vazia' },
         el('strong', { texto: r?.status === 'gravando' ? 'Aguardando as primeiras falas…' : 'Nenhuma fala transcrita' }),
-        'A transcrição sai das legendas do Meet. Elas precisam estar ligadas (botão “CC” ou tecla C) e no idioma certo.',
+        C.motivoSemTranscricao(r?.status === 'gravando' ? null : r),
       ),
     );
     return;
@@ -821,6 +844,262 @@ async function apagar(r) {
   atualizarEspaco();
 }
 
+// ------------------------------------------- versão leve das antigas e importar
+
+// Uma tarefa longa por vez, com a faixa embaixo do topo mostrando o progresso.
+const tarefa = { rodando: false, cancelar: false, dispensada: sessionStorage.getItem('leve-dispensada') === '1' };
+
+function faixaTarefa({ titulo, detalhe = '', progresso = null, sim = null, nao = null }) {
+  $('#faixa-tarefa').hidden = false;
+  $('#tarefa-titulo').textContent = titulo;
+  $('#tarefa-detalhe').textContent = detalhe;
+  $('#tarefa-barra').hidden = progresso == null;
+  if (progresso != null) $('#tarefa-progresso').style.width = `${Math.round(progresso * 100)}%`;
+  for (const [id, b] of [['#tarefa-sim', sim], ['#tarefa-nao', nao]]) {
+    const botao = $(id);
+    botao.hidden = !b;
+    botao.disabled = false;
+    if (b) {
+      botao.textContent = b.texto;
+      botao.onclick = b.acao;
+    }
+  }
+}
+
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+function pendentesDaLeve() {
+  return estado.reunioes.filter((r) => C.precisaDaLeve(r) && !r.leveFalhouEm);
+}
+
+// Reuniões gravadas antes da 1.0.4: oferece gerar a versão leve delas.
+function mostrarFaixaDaLeve() {
+  if (tarefa.rodando) return;
+  const pendentes = pendentesDaLeve();
+  if (!pendentes.length || tarefa.dispensada) {
+    $('#faixa-tarefa').hidden = true;
+    return;
+  }
+  const total = pendentes.reduce((s, r) => s + (r.tamanho || 0), 0);
+  const horas = pendentes.reduce((s, r) => s + (r.duracaoMs || 0), 0) / 3_600_000;
+  faixaTarefa({
+    titulo: `${plural(pendentes.length, 'reunião antiga ainda não tem', 'reuniões antigas ainda não têm')} a versão leve (${C.formatarTamanho(total)} guardados)`,
+    detalhe: `A versão leve (540p) é feita aqui no computador e fica cerca de 20 vezes menor; ${C.DIAS_COM_VIDEO_COMPLETO} dias depois da reunião, fica só ela. Leva cerca de ${Math.max(1, Math.round(horas * 2))} min.`,
+    sim: { texto: 'Gerar versão leve', acao: () => gerarLeve(pendentes.map((r) => r.id)) },
+    nao: {
+      texto: 'Agora não',
+      acao: () => {
+        tarefa.dispensada = true;
+        sessionStorage.setItem('leve-dispensada', '1');
+        mostrarFaixaDaLeve();
+      },
+    },
+  });
+}
+
+async function haGravacaoEmAndamento() {
+  return (await db.listarReunioes()).some((r) => r.status === 'gravando');
+}
+
+// Roda `trabalho(item, aoProgredir)` em cada item, mostrando o progresso. Devolve o que deu certo e o que falhou.
+async function executarTarefa(itens, { titulo, nome, trabalho }) {
+  if (tarefa.rodando) {
+    aviso('Espere terminar o que está em andamento.');
+    return null;
+  }
+  tarefa.rodando = true;
+  tarefa.cancelar = false;
+  const feitos = [];
+  const falhas = [];
+  const parar = { texto: 'Parar', acao: () => ((tarefa.cancelar = true), ($('#tarefa-nao').disabled = true)) };
+  try {
+    for (let i = 0; i < itens.length && !tarefa.cancelar; i++) {
+      if (await haGravacaoEmAndamento()) {
+        falhas.push({ item: itens[i], erro: 'parei porque começou uma gravação' });
+        aviso('Parei porque começou uma gravação. Continue depois que ela terminar.', 8000);
+        break;
+      }
+      const aoProgredir = (f) =>
+        faixaTarefa({
+          titulo: `${titulo}: ${i + 1} de ${itens.length}`,
+          detalhe: `${nome(itens[i])} · ${Math.round(f * 100)}% · deixe esta aba aberta`,
+          progresso: (i + f) / itens.length,
+          nao: parar,
+        });
+      aoProgredir(0);
+      try {
+        feitos.push(await trabalho(itens[i], aoProgredir));
+      } catch (e) {
+        if (tarefa.cancelar) break;
+        console.warn('[Gravador]', titulo, e);
+        falhas.push({ item: itens[i], erro: String(e?.message || e) });
+      }
+    }
+  } finally {
+    tarefa.rodando = false;
+    $('#faixa-tarefa').hidden = true;
+  }
+  return { feitos, falhas, cancelado: tarefa.cancelar };
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (!tarefa.rodando) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+
+async function gerarLeveDaReuniao(id, aoProgredir) {
+  const r = await db.lerReuniao(id);
+  if (!C.precisaDaLeve(r)) return { antes: 0, depois: 0 };
+  const pedacos = await db.lerPedacos(id);
+  if (!pedacos.length) throw new Error('o vídeo desta reunião não está mais guardado');
+  try {
+    const res = await converterParaLeve(
+      pedacosDosBlobs(pedacos.map((p) => p.blob)),
+      { duracaoMs: r.duracaoMs, aoProgredir, cancelado: () => tarefa.cancelar },
+    );
+    await conferirArquivo(res.blob, res.duracaoMs, { video: res.largura > 0 });
+    await db.salvarPedacoLeve(id, 0, res.blob);
+    const nova = await db.atualizarReuniao(id, (x) => {
+      const { leveFalhouEm, leveErro, ...resto } = x;
+      return { ...resto, mimeLeve: res.mime, tamanhoLeve: res.blob.size, leveGeradaEm: Date.now() };
+    });
+    // Como nas reuniões novas: passados 3 dias, fica só a leve (a cópia em Downloads não muda).
+    if (nova && C.hojeFicaSoALeve(nova, estado.config)) await db.deixarSoALeve(id);
+    return { antes: r.tamanho || 0, depois: res.blob.size };
+  } catch (e) {
+    if (!tarefa.cancelar) await db.atualizarReuniao(id, (x) => ({ ...x, leveFalhouEm: Date.now(), leveErro: String(e?.message || e) }));
+    throw e;
+  }
+}
+
+async function gerarLeve(ids) {
+  const nomes = new Map(estado.reunioes.map((r) => [r.id, r.titulo]));
+  const res = await executarTarefa(ids, { titulo: 'Gerando a versão leve', nome: (id) => nomes.get(id) || 'Reunião', trabalho: gerarLeveDaReuniao });
+  if (!res) return;
+  liberarMidia();
+  await recarregar();
+  atualizarEspaco();
+  const liberado = res.feitos.reduce((s, f) => s + Math.max(0, f.antes - f.depois), 0);
+  const partes = [];
+  if (res.feitos.length) partes.push(`Versão leve pronta em ${plural(res.feitos.length, 'reunião', 'reuniões')}.`);
+  if (res.feitos.length && liberado) partes.push(`Quando ficar só ela, libera ${C.formatarTamanho(liberado)}.`);
+  if (res.falhas.length) partes.push(`Não deu em ${plural(res.falhas.length, 'reunião', 'reuniões')}: ${res.falhas[0].erro}.`);
+  if (res.cancelado) partes.push('Parado: o resto continua como estava.');
+  aviso(partes.join(' ') || 'Nada para fazer.', 9000);
+  mostrarFaixaDaLeve();
+}
+
+// --- importar de Downloads › Reuniões iBPO (para quem reinstalou o gravador ou trocou de computador)
+
+async function escolherArquivos() {
+  if (typeof window.showDirectoryPicker === 'function') {
+    try {
+      const pasta = await window.showDirectoryPicker({ id: 'reunioes-ibpo', mode: 'read', startIn: 'downloads' });
+      const arquivos = [];
+      for await (const item of pasta.values()) {
+        if (item.kind === 'file' && /\.(webm|txt)$/i.test(item.name)) arquivos.push(await item.getFile());
+      }
+      return { arquivos, pasta: pasta.name };
+    } catch (e) {
+      if (e?.name === 'AbortError') return null;
+      console.warn('[Gravador] pasta', e);
+    }
+  }
+  // Sem o seletor de pasta (ou o Chrome recusou a pasta): escolher os arquivos.
+  return new Promise((ok) => {
+    const input = $('#importar-arquivos');
+    input.value = '';
+    input.onchange = () => ok({ arquivos: [...input.files], pasta: null });
+    input.oncancel = () => ok(null);
+    try {
+      input.click();
+    } catch {
+      ok(null);
+    }
+  });
+}
+
+async function importarGrupo(g, aoProgredir, porNome, pasta) {
+  const txt = g.transcricao ? C.lerTranscricaoEmTexto(await porNome.get(g.transcricao).text()) : null;
+  const video = g.video ? porNome.get(g.video.nome) : null;
+  const id = crypto.randomUUID();
+  let midia = { semMidia: true, tamanho: 0 };
+  let duracaoMs = txt?.duracaoMs || 0;
+  if (video) {
+    try {
+      const res = await converterParaLeve(pedacosDoArquivo(video), { aoProgredir, cancelado: () => tarefa.cancelar });
+      await conferirArquivo(res.blob, res.duracaoMs, { video: res.largura > 0 });
+      await db.salvarPedacoLeve(id, 0, res.blob);
+      // O arquivo completo continua na pasta; aqui fica só a versão leve.
+      midia = { semMidia: false, soLeve: true, tamanho: video.size, mime: video.type || 'video/webm', tamanhoLeve: res.blob.size, mimeLeve: res.mime, leveGeradaEm: Date.now() };
+      duracaoMs = res.duracaoMs || duracaoMs;
+    } catch (e) {
+      if (tarefa.cancelar) throw e;
+      // Não deu para converter: guarda o vídeo como veio, para a reunião voltar inteira.
+      console.warn('[Gravador] importar sem versão leve', e);
+      await db.salvarPedaco(id, 0, video);
+      midia = { semMidia: false, tamanho: video.size, mime: video.type || 'video/webm', pedacos: 1, leveFalhouEm: Date.now(), leveErro: String(e?.message || e) };
+    }
+  }
+  const falas = txt?.falas || [];
+  if (!duracaoMs && falas.length) duracaoMs = falas[falas.length - 1].fimMs;
+  const arquivo = g.video?.nome || g.transcricao;
+  if (falas.length) await db.salvarFalas(id, falas);
+  await db.salvarReuniao({
+    id,
+    titulo: txt?.titulo || g.titulo,
+    codigo: '',
+    url: '',
+    inicio: g.inicio,
+    fim: g.inicio + duracaoMs,
+    duracaoMs,
+    modo: g.video?.audio ? 'audio' : 'video',
+    status: 'pronta',
+    motivoDoFim: 'importada',
+    importadaEm: Date.now(),
+    arquivoImportado: arquivo,
+    // "Cópia salva em Downloads" só quando o vídeo veio da pasta do gravador
+    arquivoNoPc: video && pasta === C.PASTA_NO_PC ? `${C.PASTA_NO_PC}/${g.video.nome}` : undefined,
+    participantes: txt?.participantes?.length ? txt.participantes : C.participantes(falas),
+    totalFalas: falas.length,
+    pedacos: 0,
+    avisos: [],
+    ...midia,
+  });
+  return { id };
+}
+
+async function importar() {
+  if (tarefa.rodando) return aviso('Espere terminar o que está em andamento.');
+  const escolha = await escolherArquivos();
+  if (!escolha) return;
+  const porNome = new Map(escolha.arquivos.map((f) => [f.name.normalize('NFC'), f]));
+  const { grupos } = C.agruparArquivosDeReuniao([...porNome.keys()]);
+  if (!grupos.length) {
+    return aviso('Não achei arquivos do gravador aí. Escolha a pasta Downloads › Reuniões iBPO (os arquivos começam com a data, como “2026-12-17 16h34 - …”).', 9000);
+  }
+  const existentes = await db.listarReunioes();
+  const novos = grupos.filter((g) => !C.jaEstaNaLista(existentes, g.inicio));
+  if (!novos.length) return aviso(`${grupos.length === 1 ? 'Essa reunião já está' : `As ${grupos.length} reuniões dessa pasta já estão`} na lista.`, 6000);
+  const res = await executarTarefa(novos, {
+    titulo: 'Importando',
+    nome: (g) => g.titulo,
+    trabalho: (g, aoProgredir) => importarGrupo(g, aoProgredir, porNome, escolha.pasta),
+  });
+  if (!res) return;
+  await recarregar();
+  atualizarEspaco();
+  if (res.feitos.length) await selecionar(res.feitos[res.feitos.length - 1].id);
+  const partes = [];
+  if (res.feitos.length) partes.push(`${plural(res.feitos.length, 'reunião importada', 'reuniões importadas')}.`);
+  const jaTinha = grupos.length - novos.length;
+  if (jaTinha) partes.push(`${plural(jaTinha, 'já estava', 'já estavam')} na lista.`);
+  if (res.falhas.length) partes.push(`Não deu em ${plural(res.falhas.length, 'reunião', 'reuniões')}: ${res.falhas[0].erro}.`);
+  if (res.cancelado) partes.push('Parado no meio: o que já entrou fica.');
+  aviso(partes.join(' '), 9000);
+}
+
 // ------------------------------------------------------------ ajustes
 
 async function abrirAjustes() {
@@ -897,6 +1176,7 @@ async function recarregar() {
   if (estado.busca) await garantirTextos();
   renderLista();
   await atualizarDetalhe();
+  mostrarFaixaDaLeve();
 }
 
 let timerDeRecarga = null;
@@ -955,6 +1235,7 @@ document.addEventListener('click', (e) => {
 });
 
 $('#abrir-ajustes').addEventListener('click', abrirAjustes);
+$('#importar').addEventListener('click', () => importar());
 $('#ajustes').addEventListener('close', () => {
   if ($('#ajustes').returnValue === 'salvar') salvarAjustes();
 });
@@ -984,6 +1265,7 @@ async function iniciar() {
   else renderBoasVindas();
   atualizarEspaco();
   conferirFaixaDeAtualizacao();
+  mostrarFaixaDaLeve();
   if (params.get('atualizada')) aviso(`Gravador atualizado para a versão ${params.get('atualizada')}.`, 6000);
 }
 

@@ -38,6 +38,19 @@
       <a href="atualizar.html" class="botao botao-claro">Atualizar agora</a>
     </div>
 
+    <!-- Tarefas longas (versão leve das reuniões antigas, importar): o que está acontecendo e o progresso. -->
+    <div id="faixa-tarefa" class="faixa-tarefa" role="status" hidden>
+      <div class="faixa-tarefa-texto">
+        <strong id="tarefa-titulo"></strong>
+        <span id="tarefa-detalhe"></span>
+        <div class="faixa-tarefa-barra" id="tarefa-barra" hidden><span id="tarefa-progresso"></span></div>
+      </div>
+      <div class="faixa-tarefa-botoes">
+        <button type="button" id="tarefa-sim" class="botao botao-primario"></button>
+        <button type="button" id="tarefa-nao" class="botao"></button>
+      </div>
+    </div>
+
     <main class="corpo">
       <aside class="coluna-lista" aria-label="Reuniões gravadas">
         <div class="filtros" role="group" aria-label="Filtrar reuniões">
@@ -70,6 +83,13 @@
           </div>
         </div>
         <div class="lista" id="lista"></div>
+        <div class="lista-rodape">
+          <button type="button" id="importar" class="botao-importar" title="Traz de volta as reuniões da pasta Downloads › Reuniões iBPO (vídeo e transcrição)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z" /></svg>
+            Importar reuniões salvas no computador
+          </button>
+          <input type="file" id="importar-arquivos" multiple accept=".webm,.txt" hidden />
+        </div>
       </aside>
       <section class="detalhe" id="detalhe" aria-live="polite"></section>
     </main>

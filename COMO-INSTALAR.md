@@ -46,7 +46,11 @@ Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuni
 - Cerca de **500 MB por hora** de reunião nos primeiros 3 dias.
 - Junto com o vídeo, o gravador faz uma **versão leve** (540p, 3 quadros por segundo, cerca de 25 MB por hora, com o mesmo áudio). **Depois de 3 dias fica só ela** dentro do Chrome; a cópia em Downloads continua completa. Dá para desligar nos Ajustes ou antecipar em **Mais › Deixar só a versão leve**.
 - **Mais › Liberar espaço** apaga o vídeo de dentro do Chrome e mantém a transcrição (a cópia em Downloads continua).
-- Reuniões gravadas antes da versão 1.0.4 não têm a versão leve e ficam como estão.
+- Reuniões gravadas antes da versão 1.0.4 não têm a versão leve: **Minhas reuniões** mostra um aviso com o botão **Gerar versão leve** (ou use **Mais › Gerar versão leve** numa reunião). A conversão é feita no próprio computador, leva cerca de 2 minutos por hora de reunião e pede que a aba fique aberta.
+
+## Reinstalou o gravador ou trocou de computador?
+
+Desinstalar o gravador apaga as reuniões de dentro do Chrome, mas a cópia em **Downloads › Reuniões iBPO** continua. Para trazê-las de volta, em **Minhas reuniões** clique em **Importar reuniões salvas no computador** (no fim da lista) e escolha essa pasta. Cada reunião volta com a transcrição e a versão leve do vídeo; o vídeo completo continua na pasta. Reuniões que já estão na lista não se repetem.
 
 ## Se algo der errado
 
@@ -54,8 +58,8 @@ Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuni
 | --- | --- |
 | O botão não aparece no Meet | Recarregue a página do Meet (F5). Ele só aparece depois que você entra na chamada. |
 | "Faltou o áudio" | Clique em Gravar de novo e deixe ligado **Compartilhar áudio da guia** na janela do Chrome. |
-| A transcrição ficou vazia ou em outro idioma | As legendas estavam desligadas ou em outro idioma. No Meet: **Configurações › Legendas** e escolha Português. |
-| Fechei a aba sem querer | A gravação fica salva até onde chegou (aparece como "Incompleta"). |
+| A transcrição ficou vazia ou em outro idioma | Abra a reunião em **Minhas reuniões**: ela diz o que aconteceu com as legendas (desligadas, botão "CC" escondido em "Mais opções", idioma). No Meet: **Configurações › Legendas** e escolha Português. |
+| Fechei a aba sem querer | A gravação vai sendo guardada a cada 4 segundos e fica salva até onde chegou. Sair da chamada e fechar a aba em seguida não corta mais o vídeo (versão 1.0.5). |
 
 ## Atualizar
 

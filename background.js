@@ -80,11 +80,15 @@ async function registrarInicio(reuniao, retomando) {
 async function guardarPedaco(id, msg) {
   const bytes = deBase64(msg.dados);
   await db.salvarPedaco(id, msg.seq, new Blob([bytes], { type: msg.mime }));
+  const agora = Date.now();
   await db.atualizarReuniao(id, (r) => ({
     ...r,
     tamanho: (r.tamanho || 0) + bytes.length,
     pedacos: Math.max(r.pedacos || 0, msg.seq + 1),
-    ultimoSinalEm: Date.now(),
+    // diagnóstico: o normal é um pedaço a cada 4 s; uma espera longa é vídeo preso na aba do Meet
+    maiorEsperaEntrePedacosMs: Math.max(r.maiorEsperaEntrePedacosMs || 0, agora - (r.ultimoPedacoEm || r.inicio)),
+    ultimoPedacoEm: agora,
+    ultimoSinalEm: agora,
   }));
 }
 
@@ -290,6 +294,9 @@ chrome.runtime.onConnect.addListener((porta) => {
       enfileirar(() => (msg.leve ? guardarPedacoLeve(reuniaoId, msg) : guardarPedaco(reuniaoId, msg)));
     } else if (msg.tipo === 'falas' && reuniaoId) {
       enfileirar(() => guardarFalas(reuniaoId, msg.falas));
+    } else if (msg.tipo === 'legendas' && reuniaoId && C.SITUACOES_DAS_LEGENDAS.includes(msg.situacao)) {
+      const id = reuniaoId;
+      enfileirar(() => db.atualizarReuniao(id, (r) => ({ ...r, legendas: [...new Set([...(r.legendas || []), msg.situacao])] })));
     } else if (msg.tipo === 'fim' && reuniaoId) {
       encerrou = true;
       marcarAba(tabId, false);

@@ -172,3 +172,89 @@ test('vídeo completo fica 3 dias; depois, só a versão leve', () => {
   assert.equal(C.tamanhoGuardado({ ...r, semMidia: true }), 0);
   assert.equal(C.tamanhoGuardado({ tamanho: 10 }), 10, 'reunião antiga, sem a leve');
 });
+
+// ------------------------------------------------ importar de Downloads (1.0.5)
+
+test('precisa da versão leve: só reunião pronta, com vídeo e sem a leve', () => {
+  const base = { status: 'pronta', tamanho: 5_000_000 };
+  assert.equal(C.precisaDaLeve(base), true);
+  assert.equal(C.precisaDaLeve({ ...base, tamanhoLeve: 10 }), false);
+  assert.equal(C.precisaDaLeve({ ...base, semMidia: true }), false);
+  assert.equal(C.precisaDaLeve({ ...base, soLeve: true }), false);
+  assert.equal(C.precisaDaLeve({ ...base, status: 'gravando' }), false);
+  assert.equal(C.precisaDaLeve({ ...base, tamanho: 0 }), false);
+});
+
+test('nome do arquivo salvo volta a ser data e título', () => {
+  const inicio = new Date(2026, 11, 17, 16, 34).getTime();
+  const base = C.nomeDeArquivo('Proposta: Cliente/Teste', inicio);
+  const video = C.lerNomeDoArquivo(`${base}.webm`);
+  assert.equal(video.inicio, inicio);
+  assert.equal(video.titulo, 'Proposta Cliente Teste');
+  assert.equal(video.tipo, 'video');
+  const txt = C.lerNomeDoArquivo(`${base} - transcrição (2).txt`);
+  assert.deepEqual([txt.tipo, txt.inicio, txt.titulo], ['transcricao', inicio, 'Proposta Cliente Teste']);
+  assert.equal(C.lerNomeDoArquivo(`${base} (áudio) (1).webm`).audio, true);
+  assert.equal(C.lerNomeDoArquivo(`${base} (versão leve).webm`).leve, true);
+  assert.equal(C.lerNomeDoArquivo('foto.png'), null);
+  assert.equal(C.lerNomeDoArquivo('notas.txt'), null);
+  assert.equal(C.lerNomeDoArquivo('2026-12-17 16h34 - Sem transcrição.txt'), null);
+});
+
+test('junta vídeo e transcrição de cada reunião e prefere o vídeo completo', () => {
+  const { grupos, ignorados } = C.agruparArquivosDeReuniao([
+    '2026-12-17 16h34 - Kickoff (versão leve).webm',
+    '2026-12-17 16h34 - Kickoff - transcrição.txt',
+    '2026-12-17 16h34 - Kickoff.webm',
+    '2026-12-16 09h00 - Reunião com Ana.webm',
+    '2026-12-15 10h00 - Só texto - transcrição.txt',
+    'desktop.ini',
+  ]);
+  assert.deepEqual(ignorados, ['desktop.ini']);
+  assert.deepEqual(
+    grupos.map((g) => [g.titulo, g.video?.nome || null, g.transcricao]),
+    [
+      ['Só texto', null, '2026-12-15 10h00 - Só texto - transcrição.txt'],
+      ['Reunião com Ana', '2026-12-16 09h00 - Reunião com Ana.webm', null],
+      ['Kickoff', '2026-12-17 16h34 - Kickoff.webm', '2026-12-17 16h34 - Kickoff - transcrição.txt'],
+    ],
+  );
+  assert.equal(C.jaEstaNaLista([{ inicio: new Date(2026, 11, 16, 9, 0, 42).getTime() }], grupos[1].inicio), true);
+  assert.equal(C.jaEstaNaLista([{ inicio: new Date(2026, 11, 16, 9, 1).getTime() }], grupos[1].inicio), false);
+});
+
+test('a transcrição salva em .txt volta com quem falou e em que minuto', () => {
+  const inicio = new Date(2026, 11, 17, 16, 34).getTime();
+  const falas = [
+    { quem: 'Luciano Mendes', texto: 'Bom dia: vamos falar da proposta.', inicioMs: 0 },
+    { quem: 'Você', texto: 'Perfeito.', inicioMs: 2400 },
+    { quem: '', texto: 'Alguém sem nome', inicioMs: 65_000 },
+    { quem: 'Ana', texto: 'Uma fala de\nduas linhas', inicioMs: 3_725_000 },
+  ];
+  const texto = '\ufeff' + C.transcricaoEmTexto({ titulo: 'Kickoff', inicio, duracaoMs: 3_780_000 }, falas);
+  const lido = C.lerTranscricaoEmTexto(texto.replace(/\n/g, '\r\n'));
+  assert.equal(lido.titulo, 'Kickoff');
+  assert.equal(lido.inicio, inicio);
+  assert.equal(lido.duracaoMs, 3_780_000);
+  assert.deepEqual(lido.participantes, ['Luciano Mendes', 'Você', 'Ana']);
+  assert.deepEqual(
+    lido.falas.map((f) => [f.id, f.quem, f.texto, f.inicioMs, f.fimMs]),
+    [
+      [0, 'Luciano Mendes', 'Bom dia: vamos falar da proposta.', 0, 2000],
+      [1, 'Você', 'Perfeito.', 2000, 65_000],
+      [2, '', 'Alguém sem nome', 65_000, 3_725_000],
+      [3, 'Ana', 'Uma fala de\nduas linhas', 3_725_000, 3_728_000],
+    ],
+  );
+});
+
+test('motivoSemTranscricao explica pelo que o gravador viu das legendas', () => {
+  const C = globalThis.GravadorComum;
+  assert.match(C.motivoSemTranscricao({ legendas: ['sem-botao'] }), /não achou o botão/);
+  assert.match(C.motivoSemTranscricao({ legendas: ['desligadas'] }), /ficaram desligadas/);
+  // ligou depois de um começo sem botão: o que vale é que ficaram ligadas e ninguém apareceu
+  assert.match(C.motivoSemTranscricao({ legendas: ['sem-botao', 'esperando'] }), /idioma/);
+  assert.match(C.motivoSemTranscricao({ legendas: ['esperando', 'sem-leitura'] }), /não conseguiu ler/);
+  assert.match(C.motivoSemTranscricao({}), /precisam estar ligadas/);
+  assert.match(C.motivoSemTranscricao(null), /precisam estar ligadas/);
+});
