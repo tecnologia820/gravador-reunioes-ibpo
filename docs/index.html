@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gravador de Reuniões iBPO · baixar e instalar</title>
+    <meta name="description" content="Extensão para Chrome e Edge que grava as reuniões do Google Meet no seu computador e transcreve tudo o que foi falado." />
+    <link rel="icon" href="icone-32.png" />
+    <link rel="stylesheet" href="estilo.css" />
+  </head>
+  <body>
+    <header class="topo">
+      <div class="largura topo-dentro">
+        <a class="topo-marca" href="./">
+          <img src="logo-ibpo.png" alt="iBPO" class="logo" />
+          <span class="topo-divisor" aria-hidden="true"></span>
+          <span class="topo-nome">Gravador de Reuniões</span>
+        </a>
+        <nav class="topo-links">
+          <a href="#instalar">Instalar</a>
+          <a href="#usar">Como gravar</a>
+          <a href="#problemas">Ajuda</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="abertura">
+        <div class="largura abertura-grade">
+          <div>
+            <p class="selo">Extensão para <span data-navegador>Google Chrome</span> e Microsoft Edge</p>
+            <h1>Grave e transcreva suas reuniões do Meet</h1>
+            <p class="chamada">
+              Com um clique, o gravador salva o vídeo (ou só o áudio) da reunião e escreve tudo o que foi dito, com o nome de
+              quem falou e o minuto. Fica tudo no seu computador: nada vai para a internet.
+            </p>
+            <div class="baixar">
+              <a
+                id="baixar"
+                class="botao botao-grande"
+                href="https://github.com/tecnologia820/gravador-reunioes-ibpo/releases/latest/download/gravador-reunioes-ibpo.zip"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5zm7-3 6-6-1.41-1.41L13 13.17V4h-2v9.17L7.41 9.59 6 11z" /></svg>
+                Baixar o gravador
+              </a>
+              <p class="baixar-meta"><span id="versao">Versão mais recente</span> · grátis, sem login</p>
+            </div>
+            <p class="ja-tem">Já instalou? Ele se atualiza sozinho: não precisa baixar de novo.</p>
+          </div>
+
+          <div class="vitrine" aria-hidden="true">
+            <div class="janela">
+              <div class="janela-topo"><span></span><span></span><span></span><b>Minhas reuniões</b></div>
+              <div class="janela-corpo">
+                <p class="janela-titulo">Diagnóstico financeiro</p>
+                <p class="janela-meta">Hoje, 10:00 · 42 min · 2 pessoas</p>
+                <div class="fala">
+                  <i class="av av-laranja">C</i>
+                  <div><b>Cliente <small>03:12</small></b><p>Hoje a conciliação leva três dias por mês e o contas a pagar vive atrasando.</p></div>
+                </div>
+                <div class="fala fala-atual">
+                  <i class="av">V</i>
+                  <div><b>Você <small>03:40</small></b><p>Entendi. Então a dor principal é tempo e controle do caixa, certo?</p></div>
+                </div>
+                <div class="fala">
+                  <i class="av av-laranja">C</i>
+                  <div><b>Cliente <small>03:51</small></b><p>Exatamente. E ninguém sabe o saldo real no fim do mês.</p></div>
+                </div>
+              </div>
+            </div>
+            <div class="pilula">
+              <span class="pilula-marca">ibpo</span>
+              <span class="pilula-gravando"><i></i>Gravando 42:08</span>
+              <span class="pilula-falas">38 falas</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="instalar" class="secao">
+        <div class="largura">
+          <h2>Instalar em 2 minutos</h2>
+          <p class="secao-sub">Faça uma vez só, neste computador. Funciona no <span data-navegador>Chrome</span> do Windows e do Mac.</p>
+
+          <ol class="passos">
+            <li>
+              <span class="numero">1</span>
+              <div>
+                <h3>Extraia o arquivo em Documentos</h3>
+                <p>
+                  No arquivo baixado (<code>gravador-reunioes-ibpo.zip</code>), clique com o botão direito ›
+                  <b>Extrair tudo…</b> › <b>Procurar…</b>, escolha a pasta <b>Documentos</b> e clique em <b>Extrair</b>.
+                  Vai ficar <code>Documentos\gravador-reunioes-ibpo</code>.
+                </p>
+                <p class="dica">Não apague nem mude essa pasta de lugar depois: o navegador usa ela.</p>
+              </div>
+            </li>
+            <li>
+              <span class="numero">2</span>
+              <div>
+                <h3>Abra a página de extensões</h3>
+                <p>Copie o endereço abaixo, cole na barra de endereço do navegador e aperte <kbd>Enter</kbd>.</p>
+                <div class="copiar">
+                  <code id="endereco">chrome://extensions</code>
+                  <button id="copiar" class="botao botao-claro" type="button">Copiar</button>
+                </div>
+                <p class="nota">Por segurança, o navegador não deixa abrir esse endereço clicando num link.</p>
+              </div>
+            </li>
+            <li>
+              <span class="numero">3</span>
+              <div>
+                <h3>Ligue o <span data-modo>Modo do desenvolvedor</span></h3>
+                <p>É a chave no canto de cima, <span data-lado>à direita</span>, da página de extensões.</p>
+                <p class="nota">Se aparecer um aviso perguntando se quer desativar extensões do modo desenvolvedor, feche no X. Não desative.</p>
+              </div>
+            </li>
+            <li>
+              <span class="numero">4</span>
+              <div>
+                <h3>Carregue a pasta</h3>
+                <p>
+                  Clique em <b data-carregar>Carregar sem compactação</b> e escolha a pasta <code>gravador-reunioes-ibpo</code>
+                  em Documentos: a que tem o arquivo <code>manifest.json</code> dentro.
+                </p>
+                <p class="dica dica-alerta">
+                  Apareceu <b>“O arquivo de manifesto está faltando”</b>? Você escolheu outra pasta. Entre em
+                  <code>gravador-reunioes-ibpo</code> até ver o <code>manifest.json</code> e escolha essa.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span class="numero">5</span>
+              <div>
+                <h3>Fixe o ícone</h3>
+                <p>
+                  Clique na peça de quebra-cabeça ao lado da barra de endereço e no alfinete do <b>Gravador de Reuniões iBPO</b>.
+                  Pronto: abre uma página de boas-vindas. Se o Meet já estava aberto, recarregue a página dele (<kbd>F5</kbd>).
+                </p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="usar" class="secao secao-clara">
+        <div class="largura">
+          <h2>Como gravar</h2>
+          <div class="cartoes">
+            <article class="cartao">
+              <span class="cartao-icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z" /></svg></span>
+              <h3>Entre na reunião</h3>
+              <p>O botão da iBPO aparece no canto de baixo, à esquerda. Escolha vídeo ou só áudio.</p>
+            </article>
+            <article class="cartao">
+              <span class="cartao-icone cartao-icone-rec"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6" /></svg></span>
+              <h3>Clique em Gravar</h3>
+              <p>O navegador pergunta se pode compartilhar a guia: deixe <b>Compartilhar áudio da guia</b> ligado e confirme. As legendas ligam sozinhas.</p>
+            </article>
+            <article class="cartao">
+              <span class="cartao-icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg></span>
+              <h3>Saia da reunião</h3>
+              <p>A gravação para e é salva sozinha. Uma cópia vai para <b>Downloads › Reuniões iBPO</b>.</p>
+            </article>
+          </div>
+          <p class="depois">
+            Para ver tudo, clique no ícone da iBPO: em <b>Minhas reuniões</b> estão as gravações por dia, a busca em tudo o que foi
+            dito, o vídeo com a transcrição ao lado e o botão <b>Copiar para resumir na I.A.</b> (dores, decisões, próximos passos e
+            passagem de bastão).
+          </p>
+        </div>
+      </section>
+
+      <section class="secao">
+        <div class="largura">
+          <h2>Bom saber</h2>
+          <ul class="saber">
+            <li><b>Avise quem está na reunião</b> que ela está sendo gravada. É transparência e é LGPD. O botão de balão do gravador escreve o aviso no chat do Meet.</li>
+            <li><b>Espaço no computador:</b> cerca de 500 MB por hora de vídeo, ou 45 MB por hora só de áudio. Em reunião antiga, <b>Mais › Liberar espaço</b> apaga o vídeo e mantém a transcrição.</li>
+            <li><b>Atualizações chegam sozinhas:</b> quando sair versão nova, abre uma aba pedindo para escolher a mesma pasta <code>gravador-reunioes-ibpo</code>. Suas reuniões continuam lá.</li>
+            <li class="saber-alerta"><b>Nunca clique em “Remover” na extensão:</b> isso apaga as reuniões guardadas dentro do navegador. As cópias em Downloads continuam.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="problemas" class="secao secao-clara">
+        <div class="largura">
+          <h2>Se algo der errado</h2>
+          <div class="perguntas">
+            <details>
+              <summary>O botão da iBPO não aparece no Meet</summary>
+              <p>Recarregue a página do Meet (<kbd>F5</kbd>). Ele só aparece depois que você entra na chamada, não na tela de espera.</p>
+            </details>
+            <details>
+              <summary>“O arquivo de manifesto está faltando ou não pode ser lido”</summary>
+              <p>A pasta escolhida não é a do gravador. Escolha <code>Documentos\gravador-reunioes-ibpo</code>, a que tem o <code>manifest.json</code> dentro (às vezes a extração cria uma pasta dentro da outra: entre nela).</p>
+            </details>
+            <details>
+              <summary>Apareceu “Faltou o áudio”</summary>
+              <p>Clique em Gravar de novo e deixe ligado <b>Compartilhar áudio da guia</b> na janela do navegador.</p>
+            </details>
+            <details>
+              <summary>A transcrição ficou vazia ou em outro idioma</summary>
+              <p>As legendas do Meet estavam desligadas ou em outro idioma. No Meet: <b>Configurações › Legendas</b> e escolha Português.</p>
+            </details>
+            <details>
+              <summary>Fechei a aba sem querer</summary>
+              <p>A gravação fica salva até onde chegou e aparece como “Incompleta” em Minhas reuniões.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="rodape">
+      <div class="largura rodape-dentro">
+        <img src="icone-128.png" alt="" class="rodape-icone" />
+        <p>Gravador de Reuniões iBPO · as gravações ficam só no seu computador.</p>
+        <a href="https://github.com/tecnologia820/gravador-reunioes-ibpo">Código no GitHub</a>
+      </div>
+    </footer>
+
+    <div id="aviso" class="aviso" role="status" hidden></div>
+    <script src="pagina.js"></script>
+  </body>
+</html>

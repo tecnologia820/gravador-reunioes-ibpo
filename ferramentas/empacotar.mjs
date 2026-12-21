@@ -11,7 +11,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const FORA = new Set(['testes', 'ferramentas', 'node_modules', '.git', 'versoes', 'PARA-A-IBPO.md', 'README.md']);
+const FORA = new Set(['testes', 'ferramentas', 'node_modules', '.git', 'versoes', 'docs', 'PARA-A-IBPO.md', 'README.md']);
 
 const { version } = JSON.parse(readFileSync(join(raiz, 'manifest.json'), 'utf8'));
 const destino = resolve(raiz, '..', `gravador-reunioes-ibpo-${version}.zip`);
@@ -39,3 +39,30 @@ if (process.platform === 'win32') execFileSync(tar, ['-a', '-c', '-f', destino, 
 else execFileSync('zip', ['-r', '-q', destino, 'gravador-reunioes-ibpo'], { cwd: temp });
 rmSync(temp, { recursive: true, force: true });
 console.log(`Pacote: ${destino}`);
+
+// --github: põe o zip na página de download (GitHub Releases, sempre com o mesmo
+// nome de arquivo, para o botão "Baixar" da página apontar sempre para o mais novo).
+if (process.argv.includes('--github')) {
+  const REPO = 'tecnologia820/gravador-reunioes-ibpo';
+  const tag = `v${version}`;
+  const pastaDoLancamento = mkdtempSync(join(tmpdir(), 'gravador-lancamento-'));
+  const arquivo = join(pastaDoLancamento, 'gravador-reunioes-ibpo.zip');
+  cpSync(destino, arquivo);
+  let notas = '';
+  try {
+    notas = JSON.parse(JSON.parse(readFileSync(join(raiz, 'versoes', 'versao.json'), 'utf8')).dados).notas || '';
+  } catch {
+    /* sem versão assinada ainda */
+  }
+  const gh = (args) => execFileSync('gh', args, { stdio: 'inherit' });
+  let existe = true;
+  try {
+    execFileSync('gh', ['release', 'view', tag, '--repo', REPO], { stdio: 'ignore' });
+  } catch {
+    existe = false;
+  }
+  if (existe) gh(['release', 'upload', tag, arquivo, '--repo', REPO, '--clobber']);
+  else gh(['release', 'create', tag, arquivo, '--repo', REPO, '--title', `Gravador ${version}`, '--notes', notas || `Versão ${version}.`, '--latest']);
+  rmSync(pastaDoLancamento, { recursive: true, force: true });
+  console.log(`No ar: https://github.com/${REPO}/releases/latest/download/gravador-reunioes-ibpo.zip`);
+}

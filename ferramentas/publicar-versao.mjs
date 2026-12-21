@@ -44,7 +44,7 @@ if (!base || !/^https:\/\//.test(base)) {
 }
 
 // O que vai para a extensão (o resto — testes, ferramentas, documentos, versões publicadas — fica de fora).
-const FORA = new Set(['testes', 'ferramentas', 'node_modules', 'versoes']);
+const FORA = new Set(['testes', 'ferramentas', 'node_modules', 'versoes', 'docs']);
 const EXTENSOES = /\.(json|js|html|css|png|svg|webp)$/i;
 
 function listar(pasta) {
