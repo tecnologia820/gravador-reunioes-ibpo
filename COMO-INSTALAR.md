@@ -1,0 +1,63 @@
+# Gravador de Reuniões iBPO
+
+Grava as reuniões do Google Meet (vídeo e áudio, ou só o áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet.
+
+## Instalar (uma vez só, 2 minutos)
+
+1. **Extraia a pasta.** Clique com o botão direito no arquivo `gravador-reunioes-ibpo-….zip` › **Extrair tudo…** e escolha a pasta **Documentos**. Vai ficar `Documentos\gravador-reunioes-ibpo`.
+   - Não apague nem mude essa pasta de lugar depois: o Chrome usa ela.
+2. No Chrome, digite na barra de endereço: `chrome://extensions` e aperte Enter.
+3. Ligue o **Modo do desenvolvedor** (chave no canto de cima, à direita).
+4. Clique em **Carregar sem compactação** e escolha a pasta `gravador-reunioes-ibpo` (a que tem o arquivo `manifest.json` dentro).
+5. Fixe o ícone: clique na peça de quebra-cabeça ao lado da barra de endereço e no alfinete do **Gravador de Reuniões iBPO**.
+
+Pronto. Abre uma página de boas-vindas. Se você já estava com o Meet aberto, recarregue a página dele (F5).
+
+> No **Microsoft Edge** é igual: `edge://extensions`, ligue **Modo de desenvolvedor** (à esquerda) e clique em **Carregar sem pacote**.
+>
+> Se o Chrome perguntar se quer desativar extensões do modo desenvolvedor, feche o aviso (X). Não desative.
+
+## Gravar uma reunião
+
+1. Entre na reunião do Meet. O botão da iBPO aparece no canto de baixo, à esquerda (dá para arrastar pelos pontinhos).
+2. Escolha **vídeo** (câmera) ou **só áudio** (microfone) e clique em **Gravar**.
+3. O Chrome pergunta se pode compartilhar a guia. Deixe ligado **Compartilhar áudio da guia** e clique em **Compartilhar**.
+4. As legendas do Meet ligam sozinhas: a transcrição sai delas. Deixe-as ligadas até o fim.
+5. Para terminar, é só **sair da reunião** (ou clicar em **Parar**). A gravação é salva sozinha.
+
+Enquanto grava, o botão mostra o tempo e quantas falas já foram transcritas. O botão de balão escreve no chat do Meet um aviso de que a reunião está sendo gravada. Avise os participantes: é uma questão de transparência e de LGPD.
+
+> Não clique em "Parar de compartilhar" na faixa do Chrome: isso encerra a gravação.
+
+## Ver as reuniões
+
+Clique no ícone da iBPO na barra do Chrome. Em **Minhas reuniões** você tem:
+
+- todas as gravações, por dia, com busca por título, pessoa ou qualquer coisa dita;
+- o vídeo (ou áudio) com a transcrição ao lado: clique numa fala para ir àquele momento;
+- **Copiar para resumir na I.A.**: copia a transcrição com um pedido de resumo (dores, decisões, próximos passos e pontos para a passagem de bastão). Cole no ChatGPT, Claude ou Gemini;
+- **Baixar** o vídeo, o áudio ou a transcrição (.txt).
+
+Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuniões iBPO** (vídeo `.webm`, que abre no próprio Chrome ou no VLC, e transcrição `.txt`). Dá para desligar isso nos Ajustes (engrenagem).
+
+## Espaço no computador
+
+- Vídeo: cerca de **500 MB por hora**. Só áudio: cerca de **45 MB por hora**. Escolha o padrão nos Ajustes.
+- Em uma reunião antiga, **Mais › Liberar espaço** apaga o vídeo de dentro do Chrome e mantém a transcrição (a cópia em Downloads continua).
+
+## Se algo der errado
+
+| O que aconteceu | O que fazer |
+| --- | --- |
+| O botão não aparece no Meet | Recarregue a página do Meet (F5). Ele só aparece depois que você entra na chamada. |
+| "Faltou o áudio" | Clique em Gravar de novo e deixe ligado **Compartilhar áudio da guia** na janela do Chrome. |
+| A transcrição ficou vazia ou em outro idioma | As legendas estavam desligadas ou em outro idioma. No Meet: **Configurações › Legendas** e escolha Português. |
+| Fechei a aba sem querer | A gravação fica salva até onde chegou (aparece como "Incompleta"). |
+
+## Atualizar
+
+Quando sair uma versão nova, o gravador abre sozinho uma aba **Atualizar o gravador**: clique em **Atualizar agora**, escolha a pasta `gravador-reunioes-ibpo` em Documentos e permita. Suas reuniões continuam lá.
+
+Se você receber a pasta nova por outro caminho: extraia por cima da pasta antiga (substituindo os arquivos), abra `chrome://extensions` e clique na seta circular ↻ do Gravador.
+
+> **Nunca clique em "Remover" na extensão**: isso apaga as reuniões guardadas dentro do Chrome. (As cópias em Downloads continuam.)

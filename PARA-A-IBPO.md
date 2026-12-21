@@ -1,0 +1,54 @@
+# Gravador de Reuniões iBPO: notas para quem mantém
+
+Esta página não vai no pacote para os vendedores (o pacote leva `COMO-INSTALAR.md`).
+
+## Como funciona
+
+- `content/meet.js` roda no meet.google.com: põe o botão (Shadow DOM), grava a guia com `getDisplayMedia` (preferCurrentTab) misturando o microfone, e lê as **legendas do Meet** para a transcrição. Um botão injetado na página não conta como "invocar a extensão", por isso o Chrome pede a confirmação "Compartilhar esta guia".
+- Os pedaços do vídeo (a cada 4 s) e as falas vão por uma porta para `background.js`, que grava no IndexedDB (`lib/db.js`). Se a aba fechar, o que já chegou fica salvo.
+- Ao terminar, `lib/webm.js` grava a duração no cabeçalho do WebM (o MediaRecorder não grava) e a cópia vai para Downloads › Reuniões iBPO.
+- `reunioes.html/js` é a tela "Minhas reuniões". `lib/comum.js` tem a lógica pura (mesclar legendas, nomes, formatos) e é testado.
+- O `key` do `manifest.json` deixa o ID da extensão fixo (`bpdgdminipjfbidobbhondknoococgoa`) em qualquer pasta: é isso que mantém as reuniões quando a pasta é atualizada.
+
+## Pontos frágeis
+
+- **Legendas do Meet.** A leitura depende do HTML do Meet (`regiaoDeLegendas` e `blocosDaLegenda` em `content/meet.js`). Se o Google mudar, o botão de legendas do gravador fica amarelo ("sem leitura"); clicar nele copia um diagnóstico do HTML (sem o texto falado) para ajustar os seletores.
+- Sair da chamada é detectado pelo sumiço do botão "Sair da chamada" (`botaoDeSair`).
+
+## Chaves (pasta `..\gravador-reunioes-ibpo-chaves`, fora daqui)
+
+- `chave-de-atualizacao.pem`: assina as versões. **Não pode vazar nem se perder**: com ela alguém publicaria uma "atualização" que todos instalariam; sem ela, não dá mais para atualizar pela tela (só mandando a pasta nova).
+- `chave-da-extensao.pem`: só seria usada para publicar na Chrome Web Store com o mesmo ID.
+- `publicas.json`: as partes públicas (já estão no código).
+
+## Comandos
+
+```powershell
+node --test testes/
+```
+
+```powershell
+node ferramentas/empacotar.mjs
+```
+
+O segundo gera `..\gravador-reunioes-ibpo-<versão>.zip` para mandar aos vendedores (sem testes, ferramentas nem este arquivo).
+
+## Publicar uma atualização
+
+As versões ficam no repositório público [tecnologia820/gravador-reunioes-ibpo](https://github.com/tecnologia820/gravador-reunioes-ibpo), pasta `versoes/`. A extensão lê `versoes/versao.json` da `main` pelo raw do GitHub (`ENDERECO_DAS_VERSOES` em `lib/atualizacao.js`). A 1.0.1 foi a primeira com esse endereço: quem tem a 1.0.0 precisa instalar a 1.0.1 pelo zip uma vez.
+
+1. Suba o `version` do `manifest.json` (ex.: 1.0.1 → 1.0.2).
+2. Rode os testes e depois:
+
+```powershell
+node ferramentas/publicar-versao.mjs --notas "O que mudou, em uma frase para o vendedor"
+```
+
+3. Faça commit de tudo (código e a pasta `versoes/`) e `git push` na `main`. Em até uns 5 minutos (cache do GitHub) o `versao.json` novo está no ar.
+4. Gere o zip novo (`node ferramentas/empacotar.mjs`) só para quem ainda vai instalar.
+
+O gravador confere a cada 6 horas (e 1 minuto depois de o Chrome abrir); quando acha versão nova (e não está gravando), abre a aba de atualizar uma vez por versão.
+
+- O `.gitattributes` (`* -text`) impede o Git de trocar fim de linha: o `versao.json` assina o SHA-256 de cada arquivo, e um byte diferente faz a extensão recusar a versão. Não o apague.
+- Não reescreva uma versão já publicada: suba o número. Não apague as pastas antigas de `versoes/`.
+- O repositório tem de continuar **público** (o raw do GitHub não serve repositório privado sem login). Não há nada secreto no código; a chave privada fica só em `..\gravador-reunioes-ibpo-chaves`.
