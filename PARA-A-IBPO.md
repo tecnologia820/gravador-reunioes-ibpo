@@ -45,10 +45,23 @@ node ferramentas/publicar-versao.mjs --notas "O que mudou, em uma frase para o v
 ```
 
 3. Faça commit de tudo (código e a pasta `versoes/`) e `git push` na `main`. Em até uns 5 minutos (cache do GitHub) o `versao.json` novo está no ar.
-4. Gere o zip novo (`node ferramentas/empacotar.mjs`) só para quem ainda vai instalar.
+4. Ponha o zip novo na página de download (para quem ainda vai instalar):
+
+```powershell
+node ferramentas/empacotar.mjs --github
+```
 
 O gravador confere a cada 6 horas (e 1 minuto depois de o Chrome abrir); quando acha versão nova (e não está gravando), abre a aba de atualizar uma vez por versão.
 
 - O `.gitattributes` (`* -text`) impede o Git de trocar fim de linha: o `versao.json` assina o SHA-256 de cada arquivo, e um byte diferente faz a extensão recusar a versão. Não o apague.
 - Não reescreva uma versão já publicada: suba o número. Não apague as pastas antigas de `versoes/`.
 - O repositório tem de continuar **público** (o raw do GitHub não serve repositório privado sem login). Não há nada secreto no código; a chave privada fica só em `..\gravador-reunioes-ibpo-chaves`.
+
+## Página de download
+
+**https://tecnologia820.github.io/gravador-reunioes-ibpo/** é o link para mandar à equipe. É o GitHub Pages da pasta `docs/` da `main` (página estática: `index.html`, `estilo.css`, `pagina.js`), que sobe sozinho a cada push.
+
+- O botão "Baixar" aponta para `releases/latest/download/gravador-reunioes-ibpo.zip`: sempre o zip da versão mais nova. `empacotar.mjs --github` cria a Release `v<versão>` com esse nome fixo de arquivo (ou troca o zip de uma Release que já existe).
+- A versão e o tamanho do lado do botão vêm da API do GitHub; se ela falhar, aparece "Versão mais recente" e o download funciona do mesmo jeito.
+- Aberta no Edge, a página troca sozinha os nomes (`edge://extensions`, "Modo de desenvolvedor", "Carregar sem pacote").
+- `docs/` fica fora do zip e das versões da atualização automática.
