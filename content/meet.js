@@ -162,6 +162,7 @@
       modo: 'video',
       mime: '',
       gravador: null,
+      leve: null, // gravador da versão leve (540p, 3 quadros/s)
       tela: null,
       mic: null,
       ctx: null,
@@ -335,6 +336,61 @@
     return opcoes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
   }
 
+  // Versão leve (540p, 3 quadros/s, ~25 MB por hora) gravada junto com a normal: é a que fica
+  // depois de 3 dias. Se o navegador não conseguir, a gravação normal segue sem ela.
+  async function gravarVersaoLeve(video, audio) {
+    const L = C.VERSAO_LEVE;
+    const mime = L.formatos.find((t) => MediaRecorder.isTypeSupported(t));
+    if (!video || !audio || !mime) return null;
+    const faixas = [video.clone(), audio.clone()];
+    const [imagem] = faixas;
+    try {
+      await imagem.applyConstraints({ width: { max: L.largura }, height: { max: L.altura }, frameRate: { max: L.quadros } });
+    } catch {
+      await imagem.applyConstraints({ frameRate: { max: L.quadros } }).catch(() => {});
+    }
+    imagem.contentHint = 'text'; // tela compartilhada: nitidez antes de movimento
+    let rec;
+    try {
+      rec = new MediaRecorder(new MediaStream(faixas), { mimeType: mime, videoBitsPerSecond: L.videoBps, audioBitsPerSecond: L.audioBps });
+    } catch (e) {
+      faixas.forEach((x) => x.stop());
+      throw e;
+    }
+    let seq = 0;
+    const leve = { rec, faixas, mime: rec.mimeType || mime };
+    leve.parou = new Promise((ok) => {
+      rec.onstop = ok;
+      rec.onerror = (ev) => {
+        console.warn(LOG, 'versão leve', ev.error);
+        ok();
+      };
+    });
+    rec.ondataavailable = (ev) => {
+      if (!ev.data || !ev.data.size) return;
+      const n = seq++;
+      enfileirar(async () => postar({ tipo: 'pedaco', leve: true, seq: n, mime: leve.mime, dados: await emBase64(ev.data) }));
+    };
+    rec.start(6000);
+    return leve;
+  }
+
+  function pararVersaoLeve() {
+    const leve = g.leve;
+    if (!leve) return Promise.resolve();
+    try {
+      if (leve.rec.state !== 'inactive') leve.rec.stop();
+    } catch {
+      /* já parada */
+    }
+    // o último pedaço chega antes do onstop; 3 s de limite para não segurar o fim da gravação
+    return Promise.race([leve.parou, new Promise((ok) => setTimeout(ok, 3000))]);
+  }
+
+  function soltarVersaoLeve() {
+    g.leve?.faixas.forEach((t) => t.stop());
+  }
+
   async function comecar() {
     if (g.estado !== 'pronto' && g.estado !== 'salva') return;
     if (!contextoValido()) return balao('erro', 'A extensão foi atualizada. Recarregue a página do Meet (F5) para gravar.');
@@ -414,7 +470,7 @@
       gravador.ondataavailable = (ev) => {
         if (ev.data && ev.data.size) enviarPedaco(ev.data);
       };
-      gravador.onstop = () => encerrar();
+      gravador.onstop = () => pararVersaoLeve().then(encerrar);
       gravador.onerror = (ev) => {
         balao('erro', `A gravação parou com erro: ${ev.error?.message || 'desconhecido'}.`);
         parar('erro');
@@ -424,6 +480,11 @@
 
       postar({ tipo: 'inicio', reuniao: dadosDaReuniao() });
       gravador.start(4000);
+      try {
+        g.leve = await gravarVersaoLeve(video, destino.stream.getAudioTracks()[0]);
+      } catch (e) {
+        console.warn(LOG, 'versão leve não começou', e);
+      }
       g.estado = 'gravando';
       g.timers.push(setInterval(tique, 700), setInterval(enviarFalas, 2500));
       ligarLegendasSePreciso(true);
@@ -439,6 +500,7 @@
       if (config.avisarNoChat) setTimeout(() => avisarNoChatComRetorno(), 1500);
     } catch (e) {
       console.error(LOG, e);
+      soltarVersaoLeve();
       soltarMidia(tela, mic, ctx);
       g.estado = 'pronto';
       balao('erro', `Não consegui começar a gravar (${e?.message || e}).`);
@@ -474,13 +536,14 @@
     render();
     try {
       if (g.gravador && g.gravador.state !== 'inactive') {
-        g.gravador.stop(); // o último pedaço chega antes do onstop → encerrar()
+        pararVersaoLeve(); // as duas param juntas; o onstop da normal espera a leve → encerrar()
+        g.gravador.stop(); // o último pedaço chega antes do onstop
         return;
       }
     } catch {
       /* cai no encerrar */
     }
-    encerrar();
+    pararVersaoLeve().then(encerrar);
   }
 
   function encerrar() {
@@ -493,6 +556,7 @@
     enviarFalas();
     const { titulo } = dadosDaReuniao();
     enfileirar(() => postar({ tipo: 'fim', motivo, duracaoMs, titulo }));
+    soltarVersaoLeve();
     soltarMidia(g.tela, g.mic, g.ctx);
     // Se o service worker não responder, ele mesmo fecha a gravação depois.
     setTimeout(() => {

@@ -287,6 +287,65 @@ svg {
   background: #fff;
 }
 
+/* Versão instalada ao lado da engrenagem: clique procura atualização; com versão nova, vira o botão de atualizar. */
+.botao-versao {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px 0 10px;
+  border-radius: 16px;
+  border: 1px solid var(--borda);
+  background: var(--superficie);
+  color: var(--texto-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.botao-versao[hidden] {
+  display: none;
+}
+
+.botao-versao svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.botao-versao:hover {
+  background: var(--superficie-2);
+  color: var(--texto);
+}
+
+.botao-versao:focus-visible {
+  outline: 2px solid var(--marca);
+  outline-offset: 2px;
+}
+
+.botao-versao.procurando svg {
+  animation: girar 0.9s linear infinite;
+}
+
+.botao-versao.tem-nova {
+  border-color: var(--marca);
+  background: var(--marca);
+  color: #fff;
+}
+
+.botao-versao.tem-nova:hover {
+  background: var(--marca-forte);
+  color: #fff;
+}
+
+@keyframes girar {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .botao-link {
   border: 0;
   background: none;
@@ -539,6 +598,17 @@ mark {
   border-radius: 50%;
   background: currentColor;
   animation: pulsa 1.4s ease-in-out infinite;
+}
+
+.chip-leve {
+  background: var(--marca-suave);
+  color: var(--marca-forte);
+}
+
+.det-meta .chip-leve svg {
+  color: inherit;
+  width: 14px;
+  height: 14px;
 }
 
 .chip-alerta {
@@ -1292,6 +1362,12 @@ legend {
   .topo-divisor,
   .espaco {
     display: none;
+  }
+  .botao-versao:not(.tem-nova) #botao-atualizacao-texto {
+    display: none;
+  }
+  .botao-versao:not(.tem-nova) {
+    padding: 0 8px;
   }
   .busca {
     min-width: 0;

@@ -155,3 +155,20 @@ test('filtros por período e por pessoa', () => {
   assert.deepEqual(ids({ periodo: '7dias', pessoa: 'Ana' }), ['hoje', 'semana']);
   assert.deepEqual(C.pessoasDasReunioes(reunioes), ['Ana', 'Bruno', 'Carla']);
 });
+
+test('vídeo completo fica 3 dias; depois, só a versão leve', () => {
+  const dia = 86_400_000;
+  const agora = new Date(2026, 11, 21, 12).getTime();
+  const r = { status: 'pronta', inicio: agora - 3 * dia - 3_600_000, fim: agora - 3 * dia, tamanho: 450e6, tamanhoLeve: 25e6 };
+  assert.equal(C.hojeFicaSoALeve(r, {}, agora), true);
+  assert.equal(C.hojeFicaSoALeve({ ...r, fim: agora - 3 * dia + 60_000 }, {}, agora), false, 'ainda não fez 3 dias');
+  assert.equal(C.hojeFicaSoALeve({ ...r, tamanhoLeve: 0 }, {}, agora), false, 'gravada antes da 1.0.4, sem a leve');
+  assert.equal(C.hojeFicaSoALeve({ ...r, soLeve: true }, {}, agora), false, 'já está só com a leve');
+  assert.equal(C.hojeFicaSoALeve({ ...r, semMidia: true }, {}, agora), false, 'vídeo apagado');
+  assert.equal(C.hojeFicaSoALeve({ ...r, status: 'gravando' }, {}, agora), false);
+  assert.equal(C.hojeFicaSoALeve(r, { soLeveDepoisDeDias: false }, agora), false, 'desligado nos Ajustes');
+  assert.equal(C.tamanhoGuardado(r), 475e6);
+  assert.equal(C.tamanhoGuardado({ ...r, soLeve: true }), 25e6);
+  assert.equal(C.tamanhoGuardado({ ...r, semMidia: true }), 0);
+  assert.equal(C.tamanhoGuardado({ tamanho: 10 }), 10, 'reunião antiga, sem a leve');
+});

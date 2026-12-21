@@ -43,8 +43,10 @@ Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuni
 
 ## Espaço no computador
 
-- Cerca de **500 MB por hora** de reunião.
-- Em uma reunião antiga, **Mais › Liberar espaço** apaga o vídeo de dentro do Chrome e mantém a transcrição (a cópia em Downloads continua).
+- Cerca de **500 MB por hora** de reunião nos primeiros 3 dias.
+- Junto com o vídeo, o gravador faz uma **versão leve** (540p, 3 quadros por segundo, cerca de 25 MB por hora, com o mesmo áudio). **Depois de 3 dias fica só ela** dentro do Chrome; a cópia em Downloads continua completa. Dá para desligar nos Ajustes ou antecipar em **Mais › Deixar só a versão leve**.
+- **Mais › Liberar espaço** apaga o vídeo de dentro do Chrome e mantém a transcrição (a cópia em Downloads continua).
+- Reuniões gravadas antes da versão 1.0.4 não têm a versão leve e ficam como estão.
 
 ## Se algo der errado
 
@@ -58,6 +60,8 @@ Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuni
 ## Atualizar
 
 Quando sair uma versão nova, o gravador abre sozinho uma aba **Atualizar o gravador**: clique em **Atualizar agora**, escolha a pasta `gravador-reunioes-ibpo` em Documentos e permita. Suas reuniões continuam lá.
+
+Para conferir na hora, em **Minhas reuniões** clique no botão da versão, ao lado da engrenagem (por exemplo, "Versão 1.0.4"). Quando há versão nova, ele fica azul e mostra **Atualizar para …**.
 
 Se você receber a pasta nova por outro caminho: extraia por cima da pasta antiga (substituindo os arquivos), abra `chrome://extensions` e clique na seta circular ↻ do Gravador.
 

@@ -3,6 +3,7 @@
  *  - recebe da aba do Meet os pedaços da gravação e as falas, e guarda no banco local;
  *  - ao terminar, grava a duração no arquivo e salva uma cópia em Downloads/Reuniões iBPO;
  *  - fecha gravações que ficaram pela metade (aba ou Chrome fechados no meio);
+ *  - depois de 3 dias, deixa só a versão leve do vídeo (desde a 1.0.4);
  *  - confere se há versão nova da extensão.
  */
 import './lib/comum.js';
@@ -87,6 +88,17 @@ async function guardarPedaco(id, msg) {
   }));
 }
 
+async function guardarPedacoLeve(id, msg) {
+  const bytes = deBase64(msg.dados);
+  await db.salvarPedacoLeve(id, msg.seq, new Blob([bytes], { type: msg.mime }));
+  await db.atualizarReuniao(id, (r) => ({
+    ...r,
+    mimeLeve: msg.mime || r.mimeLeve,
+    tamanhoLeve: (r.tamanhoLeve || 0) + bytes.length,
+    ultimoSinalEm: Date.now(),
+  }));
+}
+
 async function guardarFalas(id, falas) {
   if (!Array.isArray(falas) || !falas.length) return;
   const limpas = falas
@@ -119,6 +131,11 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
     const novo = await blobComDuracao(pedacos[0].blob, duracao);
     if (novo) await db.salvarPedaco(id, pedacos[0].seq, novo);
   }
+  const leves = await db.lerPedacosLeves(id);
+  if (leves.length && duracao > 0) {
+    const novo = await blobComDuracao(leves[0].blob, duracao);
+    if (novo) await db.salvarPedacoLeve(id, leves[0].seq, novo);
+  }
   const falas = await db.lerFalas(id);
   const { config } = await chrome.storage.local.get('config').catch(() => ({}));
   const pessoas = C.participantes(falas);
@@ -132,7 +149,9 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
     totalFalas: falas.length,
     participantes: pessoas,
     tamanho: pedacos.reduce((s, p) => s + (p.tamanho || p.blob.size || 0), 0),
-    semMidia: !pedacos.length,
+    tamanhoLeve: leves.reduce((s, p) => s + (p.tamanho || p.blob.size || 0), 0),
+    semMidia: !pedacos.length && !leves.length,
+    soLeve: !pedacos.length && leves.length > 0,
   }));
   avisarTelas(id);
   return pronta;
@@ -158,6 +177,21 @@ async function fecharGravacoesSoltas() {
       await salvarNoPc(r.id).catch((e) => console.warn('[Gravador] cópia no PC', e));
     }
   }
+}
+
+// Depois de 3 dias, o vídeo completo sai e fica a versão leve (~20 vezes menor). A cópia em
+// Downloads não muda. Reuniões gravadas antes da 1.0.4 não têm a leve e ficam como estão.
+async function deixarSoALeveDasAntigas() {
+  const config = await lerConfig();
+  const agora = Date.now();
+  let trocadas = 0;
+  for (const r of await db.listarReunioes()) {
+    if (!C.hojeFicaSoALeve(r, config, agora)) continue;
+    await db.deixarSoALeve(r.id);
+    trocadas++;
+  }
+  if (trocadas) chrome.runtime.sendMessage({ tipo: 'mudou' }).catch(() => {});
+  return trocadas;
 }
 
 // --------------------------------------------------- cópia em Downloads
@@ -253,7 +287,7 @@ chrome.runtime.onConnect.addListener((porta) => {
       marcarAba(tabId, true);
       enfileirar(() => registrarInicio(msg.reuniao, msg.tipo === 'retomar'));
     } else if (msg.tipo === 'pedaco' && reuniaoId) {
-      enfileirar(() => guardarPedaco(reuniaoId, msg));
+      enfileirar(() => (msg.leve ? guardarPedacoLeve(reuniaoId, msg) : guardarPedaco(reuniaoId, msg)));
     } else if (msg.tipo === 'falas' && reuniaoId) {
       enfileirar(() => guardarFalas(reuniaoId, msg.falas));
     } else if (msg.tipo === 'fim' && reuniaoId) {
@@ -297,6 +331,12 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   if (msg.tipo === 'salvar-no-pc' && msg.id) {
     salvarNoPc(msg.id)
       .then(() => responder({ ok: true }))
+      .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
+    return true;
+  }
+  if (msg.tipo === 'arrumar-espaco') {
+    deixarSoALeveDasAntigas()
+      .then((n) => responder({ ok: true, trocadas: n }))
       .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
     return true;
   }
@@ -351,10 +391,12 @@ async function conferirResultadoDaAtualizacao() {
 
 chrome.alarms.onAlarm.addListener((alarme) => {
   if (alarme.name === 'procurar-atualizacao') procurarAtualizacao({ abrirTela: true }).catch((e) => console.warn('[Gravador] atualização', e));
+  if (alarme.name === 'arrumar-espaco') deixarSoALeveDasAntigas().catch((e) => console.warn('[Gravador] versão leve', e));
 });
 
 async function aoIniciar() {
   await chrome.alarms.create('procurar-atualizacao', { delayInMinutes: 1, periodInMinutes: 360 });
+  await chrome.alarms.create('arrumar-espaco', { delayInMinutes: 2, periodInMinutes: 180 });
   await conferirResultadoDaAtualizacao().catch(() => {});
   await fecharGravacoesSoltas().catch((e) => console.warn('[Gravador] gravações soltas', e));
 }

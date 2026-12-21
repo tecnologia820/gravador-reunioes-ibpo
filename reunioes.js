@@ -383,8 +383,20 @@ function preencherCabecalho(r) {
   const meta = [el('span', {}, icone('data'), C.formatarData(r.inicio))];
   if (r.status === 'gravando') meta.push(el('span', { class: 'chip chip-gravando', texto: 'Gravando agora' }));
   else meta.push(el('span', {}, icone('relogio'), C.formatarDuracao(r.duracaoMs)));
-  if (r.tamanho && !r.semMidia) meta.push(el('span', {}, icone('disco'), C.formatarTamanho(r.tamanho)));
-  meta.push(el('span', {}, icone(r.modo === 'audio' ? 'mic' : 'video'), r.modo === 'audio' ? 'Só áudio' : 'Vídeo e áudio'));
+  const guardado = C.tamanhoGuardado(r);
+  if (guardado) meta.push(el('span', { title: 'Espaço que esta reunião ocupa na extensão' }, icone('disco'), C.formatarTamanho(guardado)));
+  if (r.soLeve) {
+    meta.push(
+      el(
+        'span',
+        { class: 'chip chip-leve', title: `Depois de ${C.DIAS_COM_VIDEO_COMPLETO} dias fica aqui só a versão leve (540p, 3 quadros por segundo). A cópia em Downloads não muda.` },
+        icone('video'),
+        'Versão leve',
+      ),
+    );
+  } else {
+    meta.push(el('span', {}, icone(r.modo === 'audio' ? 'mic' : 'video'), r.modo === 'audio' ? 'Só áudio' : 'Vídeo e áudio'));
+  }
   ui.meta.replaceChildren(...meta);
   ui.pessoas.replaceChildren(
     ...(r.participantes || []).map((p) => el('span', { class: `pessoa cor-${C.corDaPessoa(p)}` }, el('span', { class: 'avatar', texto: C.iniciais(p) }), p)),
@@ -434,8 +446,9 @@ async function carregarMidia(r) {
     return;
   }
   caixa.replaceChildren(avisoDeMidia('Carregando…', ''));
-  const blob = await db.arquivoDaReuniao(r.id, r.mime);
+  const blob = await arquivoParaTocar(r);
   if (estado.id !== r.id || !estado.ui) return;
+  estado.midiaSoLeve = Boolean(r.soLeve);
   if (!blob) {
     caixa.replaceChildren(avisoDeMidia('Arquivo não encontrado', 'A gravação não chegou a guardar nenhum trecho.'));
     return;
@@ -491,6 +504,18 @@ function menuMais(r) {
   const detalhes = el('details', { class: 'mais' });
   const fechar = () => (detalhes.open = false);
   const itens = [];
+  if (!r.semMidia && !r.soLeve && r.tamanhoLeve > 0) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), deixarSoALeve(r)) },
+        'Deixar só a versão leve',
+        el('small', {
+          texto: `Troca o vídeo desta tela pela versão leve (${C.formatarTamanho(r.tamanhoLeve)}, 540p). Acontece sozinho ${C.DIAS_COM_VIDEO_COMPLETO} dias depois da reunião.`,
+        }),
+      ),
+    );
+  }
   if (!r.semMidia) {
     itens.push(
       el(
@@ -675,7 +700,8 @@ async function atualizarDetalhe() {
   preencherFaixas(r);
   preencherAcoes(r);
   renderFalas();
-  const temMidia = Boolean(estado.midia) && estado.midiaDe === r.id;
+  // Se o vídeo completo virou versão leve com a tela aberta, troca o que está tocando.
+  const temMidia = Boolean(estado.midia) && estado.midiaDe === r.id && estado.midiaSoLeve === Boolean(r.soLeve);
   if (r.status === 'pronta' && !r.semMidia && !temMidia) await carregarMidia(r);
 }
 
@@ -715,11 +741,20 @@ async function baixarTranscricao(r) {
   aviso('Transcrição salva em Downloads › Reuniões iBPO.');
 }
 
+// O vídeo completo enquanto ele existir; depois, a versão leve.
+async function arquivoParaTocar(r) {
+  if (!r.soLeve) {
+    const completo = await db.arquivoDaReuniao(r.id, r.mime);
+    if (completo) return completo;
+  }
+  return db.arquivoLeve(r.id, r.mimeLeve);
+}
+
 async function baixarMidia(r) {
   aviso('Montando o arquivo…', 2000);
-  const blob = await db.arquivoDaReuniao(r.id, r.mime);
+  const blob = await arquivoParaTocar(r);
   if (!blob) return aviso('Não há arquivo guardado para esta reunião.');
-  const nome = `${C.nomeDeArquivo(r.titulo, r.inicio)}${r.modo === 'audio' ? ' (áudio)' : ''}.webm`;
+  const nome = `${C.nomeDeArquivo(r.titulo, r.inicio)}${r.modo === 'audio' ? ' (áudio)' : r.soLeve ? ' (versão leve)' : ''}.webm`;
   const downloadId = await baixarBlob(blob, nome);
   await db.atualizarReuniao(r.id, (x) => ({ ...x, downloadId, arquivoNoPc: `${C.PASTA_NO_PC}/${nome}` }));
   Object.assign(r, { downloadId, arquivoNoPc: `${C.PASTA_NO_PC}/${nome}` });
@@ -749,6 +784,24 @@ async function liberarEspaco(r) {
   atualizarEspaco();
 }
 
+async function deixarSoALeve(r) {
+  const semCopia = !r.arquivoNoPc;
+  const ok = await confirmar(
+    'Deixar só a versão leve?',
+    `O vídeo completo (${C.formatarTamanho(r.tamanho)}) sai desta tela e fica a versão leve (${C.formatarTamanho(r.tamanhoLeve)}): 540p e 3 quadros por segundo, com o mesmo áudio. ${
+      semCopia ? 'Esta reunião não tem cópia em Downloads: se quiser guardar o vídeo completo, baixe antes.' : 'A cópia completa em Downloads › Reuniões iBPO continua no computador.'
+    }`,
+    'Deixar só a leve',
+  );
+  if (!ok) return;
+  await db.deixarSoALeve(r.id);
+  liberarMidia();
+  estado.midiaDe = null;
+  await recarregar();
+  aviso('Pronto: ficou só a versão leve.');
+  atualizarEspaco();
+}
+
 async function apagar(r) {
   const ok = await confirmar(
     'Apagar esta reunião?',
@@ -774,6 +827,7 @@ async function abrirAjustes() {
   const f = $('#form-ajustes');
   const c = estado.config;
   f.salvarNoPc.checked = c.salvarNoPc;
+  f.soLeveDepoisDeDias.checked = c.soLeveDepoisDeDias !== false;
   f.seuNome.value = c.seuNome;
   f.avisarNoChat.checked = c.avisarNoChat;
   f.textoDoAviso.value = c.textoDoAviso;
@@ -787,6 +841,7 @@ async function salvarAjustes() {
   const config = {
     ...estado.config,
     salvarNoPc: f.salvarNoPc.checked,
+    soLeveDepoisDeDias: f.soLeveDepoisDeDias.checked,
     seuNome: f.seuNome.value.trim(),
     avisarNoChat: f.avisarNoChat.checked,
     textoDoAviso: f.textoDoAviso.value.trim() || C.CONFIG_PADRAO.textoDoAviso,
@@ -794,6 +849,7 @@ async function salvarAjustes() {
   estado.config = config;
   await chrome.storage.local.set({ config });
   aviso('Ajustes salvos.');
+  if (config.soLeveDepoisDeDias) chrome.runtime.sendMessage({ tipo: 'arrumar-espaco' }).catch(() => {});
 }
 
 async function atualizarEspaco() {
@@ -807,9 +863,30 @@ async function atualizarEspaco() {
 
 async function conferirFaixaDeAtualizacao() {
   const { atualizacao } = await chrome.storage.local.get('atualizacao');
-  const tem = atualizacao && C.versaoMaior(atualizacao.versao, chrome.runtime.getManifest().version);
+  const instalada = chrome.runtime.getManifest().version;
+  const tem = atualizacao && C.versaoMaior(atualizacao.versao, instalada);
   $('#faixa-atualizacao').hidden = !tem;
   if (tem) $('#texto-atualizacao').textContent = `Nova versão ${atualizacao.versao} do gravador disponível.`;
+  // Botão ao lado da engrenagem: mostra a versão e procura atualização; com versão nova, leva a atualizar.
+  const botao = $('#botao-atualizacao');
+  botao.hidden = !atualizacaoConfigurada();
+  botao.classList.toggle('tem-nova', Boolean(tem));
+  $('#botao-atualizacao-texto').textContent = tem ? `Atualizar para ${atualizacao.versao}` : `Versão ${instalada}`;
+  botao.title = tem ? `Instalar a versão ${atualizacao.versao} (você está na ${instalada})` : `Você está na versão ${instalada}. Clique para procurar atualização.`;
+  botao.setAttribute('aria-label', botao.title);
+}
+
+async function procurarAtualizacaoAgora() {
+  const botao = $('#botao-atualizacao');
+  if (botao.classList.contains('procurando')) return;
+  botao.classList.add('procurando');
+  $('#botao-atualizacao-texto').textContent = 'Procurando…';
+  const r = await chrome.runtime.sendMessage({ tipo: 'procurar-atualizacao' }).catch((e) => ({ ok: false, erro: String(e) }));
+  botao.classList.remove('procurando');
+  await conferirFaixaDeAtualizacao();
+  if (!r?.ok) aviso(`Não consegui conferir: ${r?.erro || 'erro desconhecido'}`, 6000);
+  else if (r.versao) location.href = 'atualizar.html';
+  else aviso(`Você já está com a versão mais nova (${chrome.runtime.getManifest().version}).`);
 }
 
 // ---------------------------------------------------------- recarga
@@ -881,11 +958,13 @@ $('#abrir-ajustes').addEventListener('click', abrirAjustes);
 $('#ajustes').addEventListener('close', () => {
   if ($('#ajustes').returnValue === 'salvar') salvarAjustes();
 });
-$('#procurar-atualizacao').addEventListener('click', async () => {
-  const r = await chrome.runtime.sendMessage({ tipo: 'procurar-atualizacao' }).catch((e) => ({ ok: false, erro: String(e) }));
-  if (!r?.ok) aviso(`Não consegui conferir: ${r?.erro || 'erro desconhecido'}`, 6000);
-  else if (r.versao) location.href = 'atualizar.html';
-  else aviso('Você já está com a versão mais nova.');
+$('#procurar-atualizacao').addEventListener('click', () => {
+  $('#ajustes').close();
+  procurarAtualizacaoAgora();
+});
+$('#botao-atualizacao').addEventListener('click', () => {
+  if ($('#botao-atualizacao').classList.contains('tem-nova')) location.href = 'atualizar.html';
+  else procurarAtualizacaoAgora();
 });
 
 window.addEventListener('hashchange', () => {
