@@ -8,6 +8,7 @@ Esta página não vai no pacote para os vendedores (o pacote leva `COMO-INSTALAR
 - Os pedaços do vídeo (a cada 4 s) e as falas vão por uma porta para `background.js`, que grava no IndexedDB (`lib/db.js`). Se a aba fechar, o que já chegou fica salvo.
 - Ao terminar, `lib/webm.js` grava a duração no cabeçalho do WebM (o MediaRecorder não grava) e a cópia vai para Downloads › Reuniões iBPO.
 - `reunioes.html/js` é a tela "Minhas reuniões". `lib/comum.js` tem a lógica pura (mesclar legendas, nomes, formatos) e é testado.
+- `lib/transcricao-audio.js` (desde a 1.0.6) é a transcrição pelo áudio: tira o Opus da gravação sem recodificar, manda trechos de 14 min (o `gemini-transcribe-1` só separa quem fala em até 15 min) com 90 s em comum, usados para casar as vozes entre trechos, e dá nome às vozes pelas legendas do mesmo momento. Pedido com `store: false`. A chave é de cada pessoa e fica em `ajustes` no IndexedDB, fora do `config` que o script do Meet lê.
 - O `key` do `manifest.json` deixa o ID da extensão fixo (`bpdgdminipjfbidobbhondknoococgoa`) em qualquer pasta: é isso que mantém as reuniões quando a pasta é atualizada.
 
 ## Pontos frágeis

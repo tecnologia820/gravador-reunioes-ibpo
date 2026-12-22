@@ -1,12 +1,14 @@
 /*
  * Tela "Minhas reuniões": lista as gravações deste computador, toca o vídeo
  * ou o áudio, mostra a transcrição sincronizada e exporta.
- * Tudo é lido do banco local da extensão (lib/db.js); nada sai do computador.
+ * Tudo é lido do banco local da extensão (lib/db.js). Nada sai do computador, a não ser
+ * que a pessoa clique em "Transcrever pelo áudio" (lib/transcricao-audio.js, com a chave dela).
  */
 import './lib/comum.js';
 import * as db from './lib/db.js';
 import { atualizacaoConfigurada } from './lib/atualizacao.js';
 import { converterParaLeve, conferirArquivo, pedacosDoArquivo, pedacosDosBlobs } from './lib/versao-leve.js';
+import { conferirChave, custoEstimado, separarAudio, transcreverPeloAudio } from './lib/transcricao-audio.js';
 
 const C = globalThis.GravadorComum;
 const $ = (seletor) => document.querySelector(seletor);
@@ -84,11 +86,12 @@ function aviso(texto, ms = 4000) {
   timerDoAviso = setTimeout(() => (a.hidden = true), ms);
 }
 
-function confirmar(titulo, texto, rotuloSim) {
+function confirmar(titulo, texto, rotuloSim, { perigo = true } = {}) {
   const d = $('#confirmar');
   $('#confirmar-titulo').textContent = titulo;
   $('#confirmar-texto').textContent = texto;
   $('#confirmar-sim').textContent = rotuloSim;
+  $('#confirmar-sim').className = `botao ${perigo ? 'botao-perigo' : 'botao-primario'}`;
   d.returnValue = '';
   d.showModal();
   return new Promise((ok) => d.addEventListener('close', () => ok(d.returnValue === 'sim'), { once: true }));
@@ -419,7 +422,7 @@ function preencherFaixas(r) {
     faixas.push('A aba do Meet (ou o Chrome) foi fechada antes de parar a gravação: ela vai até onde chegou.');
   }
   if (r.motivoDoFim === 'erro') faixas.push('A gravação parou por um erro do navegador: ela vai até onde chegou.');
-  if ((r.avisos || []).includes('sem-microfone')) faixas.push('Gravada sem o seu microfone: a sua voz pode não estar no arquivo (a transcrição tem todo mundo).');
+  if ((r.avisos || []).includes('sem-microfone')) faixas.push(`Gravada sem o seu microfone: a sua voz pode não estar no arquivo${r.transcricaoDe === 'audio' ? ', nem na transcrição pelo áudio' : ' (a transcrição das legendas tem todo mundo)'}.`);
   estado.ui.faixas.replaceChildren(...faixas.map((t) => el('div', { class: 'faixa' }, icone('alerta'), el('span', { texto: t }))));
 }
 
@@ -514,6 +517,26 @@ function menuMais(r) {
   const detalhes = el('details', { class: 'mais' });
   const fechar = () => (detalhes.open = false);
   const itens = [];
+  if (podeTranscrever(r)) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), transcrever(r)) },
+        r.transcricaoDe === 'audio' ? 'Transcrever pelo áudio de novo' : 'Transcrever pelo áudio',
+        el('small', { texto: 'Ouve a gravação com o Gemini, sem depender das legendas do Meet. Usa a chave dos Ajustes.' }),
+      ),
+    );
+  }
+  if (r.transcricaoDe === 'audio' && r.temFalasDasLegendas) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), voltarParaAsLegendas(r)) },
+        'Voltar para a transcrição das legendas',
+        el('small', { texto: 'Traz de volta o que foi lido das legendas do Meet. A do áudio sai.' }),
+      ),
+    );
+  }
   if (C.precisaDaLeve(r)) {
     itens.push(
       el(
@@ -643,7 +666,7 @@ function renderFalas() {
   const falas = busca ? estado.falas.filter((f) => C.casaBusca(`${f.quem} ${f.texto}`, busca)) : estado.falas;
   ui.contagem.textContent = busca
     ? `${falas.length} de ${estado.falas.length} falas`
-    : `${estado.falas.length} ${estado.falas.length === 1 ? 'fala' : 'falas'}`;
+    : `${estado.falas.length} ${estado.falas.length === 1 ? 'fala' : 'falas'}${r?.transcricaoDe === 'audio' && estado.falas.length ? ' · pelo áudio' : ''}`;
   estado.itensDeFala = [];
   falaDestacada = null;
 
@@ -654,6 +677,7 @@ function renderFalas() {
         { class: 'transcricao-vazia' },
         el('strong', { texto: r?.status === 'gravando' ? 'Aguardando as primeiras falas…' : 'Nenhuma fala transcrita' }),
         C.motivoSemTranscricao(r?.status === 'gravando' ? null : r),
+        r && podeTranscrever(r) && botao('mic', 'Transcrever pelo áudio', () => transcrever(r)),
       ),
     );
     return;
@@ -847,7 +871,7 @@ async function apagar(r) {
 // ------------------------------------------- versão leve das antigas e importar
 
 // Uma tarefa longa por vez, com a faixa embaixo do topo mostrando o progresso.
-const tarefa = { rodando: false, cancelar: false, dispensada: sessionStorage.getItem('leve-dispensada') === '1' };
+const tarefa = { rodando: false, cancelar: false, aoCancelar: null, dispensada: sessionStorage.getItem('leve-dispensada') === '1' };
 
 function faixaTarefa({ titulo, detalhe = '', progresso = null, sim = null, nao = null }) {
   $('#faixa-tarefa').hidden = false;
@@ -911,7 +935,7 @@ async function executarTarefa(itens, { titulo, nome, trabalho }) {
   tarefa.cancelar = false;
   const feitos = [];
   const falhas = [];
-  const parar = { texto: 'Parar', acao: () => ((tarefa.cancelar = true), ($('#tarefa-nao').disabled = true)) };
+  const parar = { texto: 'Parar', acao: () => ((tarefa.cancelar = true), ($('#tarefa-nao').disabled = true), tarefa.aoCancelar?.()) };
   try {
     for (let i = 0; i < itens.length && !tarefa.cancelar; i++) {
       if (await haGravacaoEmAndamento()) {
@@ -919,10 +943,10 @@ async function executarTarefa(itens, { titulo, nome, trabalho }) {
         aviso('Parei porque começou uma gravação. Continue depois que ela terminar.', 8000);
         break;
       }
-      const aoProgredir = (f) =>
+      const aoProgredir = (f, situacao = `${Math.round(f * 100)}%`) =>
         faixaTarefa({
           titulo: `${titulo}: ${i + 1} de ${itens.length}`,
-          detalhe: `${nome(itens[i])} · ${Math.round(f * 100)}% · deixe esta aba aberta`,
+          detalhe: `${nome(itens[i])} · ${situacao} · deixe esta aba aberta`,
           progresso: (i + f) / itens.length,
           nao: parar,
         });
@@ -932,11 +956,12 @@ async function executarTarefa(itens, { titulo, nome, trabalho }) {
       } catch (e) {
         if (tarefa.cancelar) break;
         console.warn('[Gravador]', titulo, e);
-        falhas.push({ item: itens[i], erro: String(e?.message || e) });
+        falhas.push({ item: itens[i], erro: String(e?.message || e), causa: e });
       }
     }
   } finally {
     tarefa.rodando = false;
+    tarefa.aoCancelar = null;
     $('#faixa-tarefa').hidden = true;
   }
   return { feitos, falhas, cancelado: tarefa.cancelar };
@@ -988,6 +1013,104 @@ async function gerarLeve(ids) {
   if (res.cancelado) partes.push('Parado: o resto continua como estava.');
   aviso(partes.join(' ') || 'Nada para fazer.', 9000);
   mostrarFaixaDaLeve();
+}
+
+// --- transcrever pelo áudio, com o Gemini e a chave da própria pessoa
+
+// Fora do `config`: o script que roda na página do Meet lê o config e não precisa da chave.
+const lerChaveDoGemini = () => db.lerAjuste('chave-do-gemini');
+
+const trechosProntos = new Map(); // reunião → trechos já transcritos, para continuar se um falhar
+
+function podeTranscrever(r) {
+  return r.status === 'pronta' && !r.semMidia;
+}
+
+// A versão leve tem o mesmo áudio num arquivo ~20 vezes menor; se ela parou antes do fim, vale o completo.
+async function audioDaReuniao(r) {
+  const cancelado = () => tarefa.cancelar;
+  const fontes = [db.lerPedacosLeves, ...(r.soLeve ? [] : [db.lerPedacos])];
+  let melhor = null;
+  let erro = null;
+  for (const ler of fontes) {
+    const pedacos = await ler(r.id);
+    if (!pedacos.length) continue;
+    try {
+      const audio = await separarAudio(pedacosDosBlobs(pedacos.map((p) => p.blob)), { cancelado });
+      audio.fimMs = audio.blocos[audio.blocos.length - 1].tempoMs;
+      if (!melhor || audio.fimMs > melhor.fimMs + 1000) melhor = audio;
+      if (melhor.fimMs >= (r.duracaoMs || 0) - 10_000) break;
+    } catch (e) {
+      if (tarefa.cancelar) throw e;
+      erro = e;
+    }
+  }
+  if (!melhor) throw erro || new Error('o áudio desta reunião não está mais guardado');
+  return melhor;
+}
+
+async function transcreverReuniao(id, chave, aoProgredir) {
+  const r = await db.lerReuniao(id);
+  if (!r) throw new Error('a reunião não está mais na lista');
+  const controle = new AbortController();
+  tarefa.aoCancelar = () => controle.abort();
+  aoProgredir(0.02, 'separando o áudio');
+  const audio = await audioDaReuniao(r);
+  // As legendas dizem de quem é cada voz (as desta reunião, ou as guardadas numa transcrição anterior).
+  const legendas = r.transcricaoDe === 'audio' ? (await db.lerFalasDasLegendas(id)) || [] : await db.lerFalas(id);
+  if (!trechosProntos.has(id)) trechosProntos.set(id, new Map());
+  const falas = await transcreverPeloAudio(audio, {
+    chave,
+    legendas,
+    nomes: C.participantes(legendas),
+    aoProgredir,
+    sinal: controle.signal,
+    prontos: trechosProntos.get(id),
+  });
+  const guardarAntiga = r.transcricaoDe !== 'audio' && legendas.length > 0;
+  await db.trocarFalas(
+    id,
+    falas,
+    // os participantes não mudam: "Pessoa 1" não serve para o nome da reunião nem para o filtro por pessoa
+    { transcricaoDe: 'audio', transcritaEm: Date.now(), ...(guardarAntiga ? { temFalasDasLegendas: true } : {}) },
+    { guardarAntiga },
+  );
+  trechosProntos.delete(id);
+  return falas.length;
+}
+
+async function transcrever(r) {
+  if (tarefa.rodando) return aviso('Espere terminar o que está em andamento.');
+  const chave = await lerChaveDoGemini();
+  if (!chave) return abrirAjustes({ avisoDaChave: 'Para transcrever pelo áudio, cole a chave aqui e salve.' });
+  const custo = custoEstimado(r.duracaoMs).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ok = await confirmar(
+    'Transcrever pelo áudio?',
+    `O áudio desta reunião (${C.formatarDuracao(r.duracaoMs)}) vai para o Gemini, do Google, usando a sua chave. Custo estimado: US$ ${custo === '0,00' ? '0,01' : custo}, ou nada na chave gratuita.${
+      estado.falas.length ? ' A transcrição de agora é trocada pela nova.' : ''
+    }`,
+    'Transcrever',
+    { perigo: false },
+  );
+  if (!ok) return;
+  const res = await executarTarefa([r.id], { titulo: 'Transcrevendo pelo áudio', nome: () => r.titulo, trabalho: (id, aoProgredir) => transcreverReuniao(id, chave, aoProgredir) });
+  if (!res) return;
+  await recarregar();
+  if (res.feitos.length) aviso(`Transcrição pronta: ${plural(res.feitos[0], 'fala', 'falas')}.`, 6000);
+  else if (res.cancelado) aviso('Parado. A transcrição continua como estava.', 6000);
+  else if (res.falhas.length) {
+    const texto = `Não consegui transcrever: ${res.falhas[0].erro}.`;
+    if (res.falhas[0].causa?.chave) await abrirAjustes({ avisoDaChave: texto });
+    else aviso(texto, 12000);
+  }
+}
+
+async function voltarParaAsLegendas(r) {
+  const legendas = await db.lerFalasDasLegendas(r.id);
+  if (!legendas?.length) return aviso('A transcrição das legendas não está mais guardada.');
+  await db.trocarFalas(r.id, legendas, { transcricaoDe: 'legendas' });
+  await recarregar();
+  aviso('Voltou a transcrição das legendas.');
 }
 
 // --- importar de Downloads › Reuniões iBPO (para quem reinstalou o gravador ou trocou de computador)
@@ -1102,7 +1225,7 @@ async function importar() {
 
 // ------------------------------------------------------------ ajustes
 
-async function abrirAjustes() {
+async function abrirAjustes({ avisoDaChave = '' } = {}) {
   const f = $('#form-ajustes');
   const c = estado.config;
   f.salvarNoPc.checked = c.salvarNoPc;
@@ -1110,9 +1233,13 @@ async function abrirAjustes() {
   f.seuNome.value = c.seuNome;
   f.avisarNoChat.checked = c.avisarNoChat;
   f.textoDoAviso.value = c.textoDoAviso;
-  $('#versao').textContent = `Versão ${chrome.runtime.getManifest().version}`;
+  f.chaveDoGemini.value = (await lerChaveDoGemini()) || '';
+  $('#versao').textContent = `Versão ${nomeDaVersao()}`;
   $('#procurar-atualizacao').hidden = !atualizacaoConfigurada();
+  $('#aviso-da-chave').textContent = avisoDaChave;
+  $('#aviso-da-chave').hidden = !avisoDaChave;
   $('#ajustes').showModal();
+  if (avisoDaChave) f.chaveDoGemini.focus();
 }
 
 async function salvarAjustes() {
@@ -1126,9 +1253,23 @@ async function salvarAjustes() {
     textoDoAviso: f.textoDoAviso.value.trim() || C.CONFIG_PADRAO.textoDoAviso,
   };
   estado.config = config;
+  const chave = f.chaveDoGemini.value.replace(/\s+/g, '');
+  const chaveMudou = chave !== ((await lerChaveDoGemini()) || '');
   await chrome.storage.local.set({ config });
+  if (chaveMudou) await db.salvarAjuste('chave-do-gemini', chave);
   aviso('Ajustes salvos.');
+  if (chaveMudou && chave) conferirChaveSalva(chave);
   if (config.soLeveDepoisDeDias) chrome.runtime.sendMessage({ tipo: 'arrumar-espaco' }).catch(() => {});
+}
+
+// Avisa na hora se a chave foi colada errada (a consulta não envia áudio nem gasta).
+async function conferirChaveSalva(chave) {
+  try {
+    await conferirChave(chave);
+    aviso('Ajustes salvos. O Gemini aceitou a chave: já dá para transcrever pelo áudio.', 7000);
+  } catch (e) {
+    aviso(`Ajustes salvos, mas ${e?.message || e}.`, 12000);
+  }
 }
 
 async function atualizarEspaco() {
@@ -1138,6 +1279,12 @@ async function atualizarEspaco() {
   } catch {
     $('#espaco').textContent = '';
   }
+}
+
+// Uma cópia de teste traz "version_name" no manifest (ex.: "1.0.5 teste") para não ser confundida com a publicada.
+function nomeDaVersao() {
+  const m = chrome.runtime.getManifest();
+  return m.version_name || m.version;
 }
 
 async function conferirFaixaDeAtualizacao() {
@@ -1150,7 +1297,7 @@ async function conferirFaixaDeAtualizacao() {
   const botao = $('#botao-atualizacao');
   botao.hidden = !atualizacaoConfigurada();
   botao.classList.toggle('tem-nova', Boolean(tem));
-  $('#botao-atualizacao-texto').textContent = tem ? `Atualizar para ${atualizacao.versao}` : `Versão ${instalada}`;
+  $('#botao-atualizacao-texto').textContent = tem ? `Atualizar para ${atualizacao.versao}` : `Versão ${nomeDaVersao()}`;
   botao.title = tem ? `Instalar a versão ${atualizacao.versao} (você está na ${instalada})` : `Você está na versão ${instalada}. Clique para procurar atualização.`;
   botao.setAttribute('aria-label', botao.title);
 }
@@ -1234,7 +1381,7 @@ document.addEventListener('click', (e) => {
   for (const d of document.querySelectorAll('details.mais[open]')) if (!d.contains(e.target)) d.open = false;
 });
 
-$('#abrir-ajustes').addEventListener('click', abrirAjustes);
+$('#abrir-ajustes').addEventListener('click', () => abrirAjustes());
 $('#importar').addEventListener('click', () => importar());
 $('#ajustes').addEventListener('close', () => {
   if ($('#ajustes').returnValue === 'salvar') salvarAjustes();

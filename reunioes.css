@@ -315,6 +315,11 @@ svg {
   height: 18px;
 }
 
+.botao:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .botao-primario {
   background: var(--marca);
   border-color: var(--marca);
@@ -1175,6 +1180,12 @@ mark {
   color: var(--texto-2);
 }
 
+.transcricao-vazia .botao {
+  display: flex;
+  width: fit-content;
+  margin: 16px auto 0;
+}
+
 .transcricao-vazia strong {
   display: block;
   color: var(--texto);
@@ -1377,6 +1388,30 @@ legend {
   font-weight: 400;
   outline: 0;
   resize: vertical;
+}
+
+.campo small {
+  color: var(--texto-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.campo small a {
+  color: var(--marca);
+}
+
+.aviso-da-chave {
+  color: var(--perigo);
+  font-size: 12px;
+}
+
+/* A chave aparece como bolinhas, sem o Chrome oferecer para salvar como senha. */
+.campo .segredo {
+  -webkit-text-security: disc;
+}
+
+.campo .segredo:placeholder-shown {
+  -webkit-text-security: none;
 }
 
 .campo input:focus,

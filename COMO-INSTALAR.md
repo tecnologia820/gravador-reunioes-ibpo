@@ -1,6 +1,6 @@
 # Gravador de Reuniões iBPO
 
-Grava as reuniões do Google Meet (vídeo e áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet.
+Grava as reuniões do Google Meet (vídeo e áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet, a não ser que você use “Transcrever pelo áudio” (opcional, com a sua chave do Gemini).
 
 ## Instalar (uma vez só, 2 minutos)
 
@@ -41,6 +41,20 @@ Clique no ícone da iBPO na barra do Chrome. Em **Minhas reuniões** você tem:
 
 Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuniões iBPO** (vídeo `.webm`, que abre no próprio Chrome ou no VLC, e transcrição `.txt`). Dá para desligar isso nos Ajustes (engrenagem).
 
+## Transcrever pelo áudio (opcional)
+
+Esqueceu de ligar as legendas, ou a transcrição delas saiu ruim? O gravador também pode ouvir a gravação com o Gemini, do Google. Cada pessoa usa a sua própria chave, que fica só no computador dela.
+
+1. Crie a chave em https://aistudio.google.com/apikey, com a conta Google da empresa.
+2. Em **Minhas reuniões**, clique na engrenagem, cole a chave em **Chave do Gemini** e salve. A tela avisa se o Google aceitou.
+3. Abra a reunião e clique em **Transcrever pelo áudio** (nas que já têm transcrição, fica em **Mais**). Deixe a aba aberta até terminar.
+
+- **Antes de usar com reunião de cliente, ative a cobrança** na conta da chave (cerca de US$ 0,19 por hora de reunião). Na chave gratuita, o Google pode usar o áudio para melhorar os produtos dele.
+- O áudio só vai para o Google quando você clica e confirma. O vídeo não vai.
+- Com legendas na reunião, os nomes vêm delas. Sem legendas, aparece "Pessoa 1", "Pessoa 2".
+- A transcrição das legendas fica guardada: **Mais › Voltar para a transcrição das legendas**.
+- Não mande a sua chave para ninguém: quem tem a chave gasta na sua conta.
+
 ## Espaço no computador
 
 - Cerca de **500 MB por hora** de reunião nos primeiros 3 dias.
@@ -58,7 +72,9 @@ Desinstalar o gravador apaga as reuniões de dentro do Chrome, mas a cópia em *
 | --- | --- |
 | O botão não aparece no Meet | Recarregue a página do Meet (F5). Ele só aparece depois que você entra na chamada. |
 | "Faltou o áudio" | Clique em Gravar de novo e deixe ligado **Compartilhar áudio da guia** na janela do Chrome. |
-| A transcrição ficou vazia ou em outro idioma | Abra a reunião em **Minhas reuniões**: ela diz o que aconteceu com as legendas (desligadas, botão "CC" escondido em "Mais opções", idioma). No Meet: **Configurações › Legendas** e escolha Português. |
+| A transcrição ficou vazia ou em outro idioma | Abra a reunião em **Minhas reuniões**: ela diz o que aconteceu com as legendas (desligadas, botão "CC" escondido em "Mais opções", idioma). No Meet: **Configurações › Legendas** e escolha Português. Para recuperar essa reunião, use **Transcrever pelo áudio**. |
+| "O Gemini não aceitou a chave" | Copie a chave de novo no Google AI Studio e cole inteira nos Ajustes. |
+| "O limite de uso da chave foi atingido" | Espere um pouco e tente de novo, ou ative a cobrança na conta da chave. O que já foi transcrito não é cobrado de novo, se a aba continuar aberta. |
 | Fechei a aba sem querer | A gravação vai sendo guardada a cada 4 segundos e fica salva até onde chegou. Sair da chamada e fechar a aba em seguida não corta mais o vídeo (versão 1.0.5). |
 
 ## Atualizar

@@ -1,6 +1,6 @@
 # Gravador de Reuniões iBPO
 
-Extensão do Chrome (e do Edge) que grava as reuniões do Google Meet no próprio computador e transcreve o que foi dito, com o nome de quem falou e o minuto. Nada vai para a internet.
+Extensão do Chrome (e do Edge) que grava as reuniões do Google Meet no próprio computador e transcreve o que foi dito, com o nome de quem falou e o minuto. Nada vai para a internet, a não ser o áudio de uma reunião em que a pessoa clique em “Transcrever pelo áudio” (opcional, com a chave do Gemini dela; ver `lib/transcricao-audio.js`).
 
 - **Baixar e instalar:** https://tecnologia820.github.io/gravador-reunioes-ibpo/
 - **Passo a passo em texto:** [COMO-INSTALAR.md](COMO-INSTALAR.md)
