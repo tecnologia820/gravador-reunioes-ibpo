@@ -1,15 +1,21 @@
 /*
  * Tela "Minhas reuniões": lista as gravações deste computador, toca o vídeo
  * ou o áudio, mostra a transcrição sincronizada e exporta.
- * Tudo é lido do banco local da extensão (lib/db.js). Nada sai do computador, a não ser
- * que a pessoa clique em "Transcrever pelo áudio" (lib/transcricao-audio.js, com a chave dela).
+ * Tudo é lido do banco local da extensão (lib/db.js). Nada sai do computador, a não ser que a
+ * pessoa ponha a chave do Gemini nos Ajustes (lib/transcricao-audio.js e lib/resumo.js) ou
+ * compartilhe uma reunião por link (lib/nuvem.js).
  */
 import './lib/comum.js';
+import { automaticoAtivo, textoDoAutomatico } from './lib/automatico.js';
 import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
 import { atualizacaoConfigurada } from './lib/atualizacao.js';
+import * as nuvem from './lib/nuvem.js';
+import { resumoEmBlocos, resumoEmTexto } from './lib/resumo.js';
+import { conferirChave, custoEstimado } from './lib/transcricao-audio.js';
+import { resumirReuniao, transcreverReuniao } from './lib/transcrever-reuniao.js';
 import { converterParaLeve, conferirArquivo, pedacosDoArquivo, pedacosDosBlobs } from './lib/versao-leve.js';
-import { conferirChave, custoEstimado, separarAudio, transcreverPeloAudio } from './lib/transcricao-audio.js';
+import { medidasDoVideo } from './lib/webm.js';
 
 const C = globalThis.GravadorComum;
 const $ = (seletor) => document.querySelector(seletor);
@@ -30,6 +36,8 @@ const estado = {
   itensDeFala: [],
   ultimaRolagemManual: 0,
   config: { ...C.CONFIG_PADRAO },
+  temChave: false, // chave do Gemini nos Ajustes
+  medidas: new Map(), // "reunião/parte" → { largura, altura } do vídeo guardado
 };
 
 // ------------------------------------------------------------ ícones
@@ -50,6 +58,7 @@ const ICONES = {
   alerta: 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z',
   certo: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
   dica: 'M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z',
+  link: 'M3.9 12A3.1 3.1 0 0 1 7 8.9h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z',
   importar: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
 };
 
@@ -357,6 +366,7 @@ function montarDetalhe(r) {
   ui.midia = el('div', { class: 'midia' });
   ui.acoes = el('div', { class: 'acoes' });
   ui.arquivo = el('div');
+  ui.resumo = el('section', { class: 'resumo', 'aria-label': 'Resumo da reunião', hidden: true });
   ui.contagem = el('span');
   ui.buscaNaReuniao = el('input', { type: 'search', placeholder: 'Buscar nesta reunião', 'aria-label': 'Buscar nesta reunião' });
   ui.buscaNaReuniao.addEventListener('input', () => {
@@ -372,7 +382,7 @@ function montarDetalhe(r) {
     el(
       'div',
       { class: 'det-corpo' },
-      el('div', { class: 'det-esquerda' }, ui.faixas, ui.midia, ui.acoes, ui.arquivo),
+      el('div', { class: 'det-esquerda' }, ui.faixas, ui.midia, ui.acoes, ui.arquivo, ui.resumo),
       el(
         'section',
         { class: 'transcricao', 'aria-label': 'Transcrição' },
@@ -500,22 +510,98 @@ function preencherAcoes(r) {
   const ui = estado.ui;
   const temFalas = estado.falas.length > 0;
   const pronta = r.status === 'pronta';
-  const acoes = [
-    botao('copiar', 'Copiar transcrição', () => copiar(C.transcricaoEmTexto(r, estado.falas), 'Transcrição copiada.'), !temFalas),
-    botao('ia', 'Copiar para resumir na I.A.', () => copiar(C.pedidoDeResumo(r, estado.falas), 'Copiado com o pedido de resumo. Cole no ChatGPT, Claude ou Gemini.'), !temFalas),
-    botao('baixar', 'Baixar transcrição', () => baixarTranscricao(r), !temFalas),
-  ];
-  const videos = pronta ? ['leve', 'completo'].filter((parte) => copias.temFonte(r, parte)) : [];
-  for (const parte of videos) {
-    const nome = r.modo === 'audio' ? 'áudio' : 'vídeo';
-    const qual = videos.length > 1 ? ` ${parte}` : '';
-    const tamanho = C.formatarTamanho(parte === 'leve' ? r.tamanhoLeve : r.tamanho);
-    acoes.push(botao('baixar', `Baixar ${nome}${qual} (${tamanho})`, () => baixarVideo(r, parte), copias.copiaAtiva(r, parte)));
+  const acoes = [pronta && baixarEmQualQualidade(r), botao('copiar', 'Copiar transcrição', () => copiar(C.transcricaoEmTexto(r, estado.falas), 'Transcrição copiada.'), !temFalas)];
+  // Com a chave do Gemini o resumo aparece na própria tela; sem ela, a pessoa leva a transcrição para a I.A. dela.
+  if (!r.resumo && estado.temChave) acoes.push(botao('ia', 'Resumir com a I.A.', () => resumirAgora(r), !temFalas || !pronta || automaticoAtivo(r)));
+  if (!r.resumo && !estado.temChave) {
+    acoes.push(botao('ia', 'Copiar para resumir na I.A.', () => copiar(C.pedidoDeResumo(r, estado.falas), 'Copiado com o pedido de resumo. Cole no ChatGPT, Claude ou Gemini.'), !temFalas));
   }
+  if (nuvem.SERVIDOR && pronta) acoes.push(botao('link', r.compartilhada ? 'Compartilhada' : 'Compartilhar', () => abrirCompartilhar(r), !temFalas && !temMidia(r)));
   if (downloadPronto(r) != null) acoes.push(botao('pasta', 'Mostrar na pasta', () => mostrarNaPasta(r)));
   if (pronta) acoes.push(menuMais(r));
-  ui.acoes.replaceChildren(...acoes);
+  ui.acoes.replaceChildren(...acoes.filter(Boolean));
   preencherCopias(r);
+  preencherResumo(r);
+}
+
+// O tamanho da imagem de cada vídeo guardado, lido do começo do arquivo.
+async function medirVideos(r) {
+  if (r.status !== 'pronta' || r.modo === 'audio') return;
+  for (const parte of ['completo', 'leve']) {
+    const chave = `${r.id}/${parte}`;
+    if (estado.medidas.has(chave) || !copias.temFonte(r, parte)) continue;
+    const medidas = await db.primeiroPedaco(r.id, { leve: parte === 'leve' }).then(medidasDoVideo).catch(() => null);
+    if (medidas) estado.medidas.set(chave, medidas);
+  }
+}
+
+/** Um botão só de baixar. Com mais de um vídeo guardado, ele abre as qualidades. */
+function baixarEmQualQualidade(r) {
+  const audio = r.modo === 'audio';
+  const opcoes = ['completo', 'leve']
+    .filter((parte) => copias.temFonte(r, parte))
+    .map((parte) => {
+      const m = estado.medidas.get(`${r.id}/${parte}`);
+      return {
+        parte,
+        qualidade: m ? C.nomeDaQualidade(m.largura, m.altura) : '',
+        imagem: m ? `${m.largura} × ${m.altura} · ` : '',
+        tamanho: C.formatarTamanho(parte === 'leve' ? r.tamanhoLeve : r.tamanho),
+        copiando: copias.copiaAtiva(r, parte),
+      };
+    });
+  if (!opcoes.length) return null;
+  if (audio || opcoes.length === 1) {
+    const [o] = opcoes;
+    const b = botao('baixar', audio ? `Baixar áudio (${o.tamanho})` : `Baixar vídeo (${[o.qualidade, o.tamanho].filter(Boolean).join(', ')})`, () => baixarVideo(r, o.parte), o.copiando);
+    if (r.soLeve && !audio) b.title = `Depois de ${C.DIAS_COM_VIDEO_COMPLETO} dias fica guardada só a versão leve. O vídeo original, se foi salvo, está em Downloads › Reuniões iBPO.`;
+    return b;
+  }
+  const detalhes = el('details', { class: 'mais' });
+  const textos = { completo: ['original', 'a melhor imagem'], leve: ['leve', 'arquivo pequeno, com o mesmo áudio'] };
+  const itens = opcoes.map((o) =>
+    el(
+      'button',
+      { type: 'button', disabled: o.copiando, onclick: () => ((detalhes.open = false), baixarVideo(r, o.parte)) },
+      o.qualidade ? `${o.qualidade}, ${textos[o.parte][0]} (${o.tamanho})` : `Vídeo ${textos[o.parte][0]} (${o.tamanho})`,
+      el('small', { texto: o.copiando ? 'Já está sendo salvo em Downloads.' : `${o.imagem}${textos[o.parte][1]}.` }),
+    ),
+  );
+  detalhes.append(el('summary', { class: 'botao', title: 'Escolher a qualidade' }, icone('baixar'), 'Baixar vídeo'), el('div', { class: 'menu' }, itens));
+  detalhes.addEventListener('toggle', () => detalhes.open && posicionarMenu(detalhes));
+  return detalhes;
+}
+
+function preencherResumo(r) {
+  const caixa = estado.ui.resumo;
+  const a = r.automatico;
+  const andando = automaticoAtivo(r);
+  caixa.hidden = !(r.resumo || andando || a?.estado === 'falhou');
+  if (caixa.hidden) return caixa.replaceChildren();
+  const topo = el('div', { class: 'resumo-topo' }, el('h2', {}, icone('ia'), 'Resumo'));
+  if (r.resumo) topo.append(el('button', { type: 'button', class: 'link', onclick: () => copiar(resumoEmTexto(r, r.resumo), 'Resumo copiado.') }, 'Copiar resumo'));
+  const situacao = [];
+  if (andando || (a?.estado === 'falhou' && !r.resumo)) {
+    situacao.push(
+      el(
+        'div',
+        { class: `resumo-situacao ${a.estado}` },
+        a.estado === 'fazendo' ? el('span', { class: 'giro', 'aria-hidden': 'true' }) : icone(a.estado === 'falhou' || a.tentativas ? 'alerta' : 'relogio'),
+        el('span', { texto: textoDoAutomatico(a) }),
+        a.estado !== 'fazendo' && (a.tentativas || a.estado === 'falhou') && el('button', { type: 'button', class: 'link', onclick: () => tentarResumoDeNovo(r) }, a.chave ? 'Ver a chave' : 'Tentar de novo'),
+      ),
+    );
+    if (andando) situacao.push(el('p', { class: 'resumo-dica', texto: 'O áudio desta reunião vai para o Google, com a sua chave. Pode sair desta tela. Para desligar, abra os Ajustes.' }));
+  }
+  const blocos = resumoEmBlocos(r.resumo).map((b) => el('div', { class: 'resumo-bloco' }, el('h3', { texto: b.titulo }), b.texto ? el('p', { texto: b.texto }) : el('ul', {}, b.itens.map((i) => el('li', { texto: i })))));
+  if (blocos.length) blocos.push(el('p', { class: 'resumo-dica', texto: 'Feito pela I.A. a partir da transcrição. Confira nomes, valores e prazos.' }));
+  caixa.replaceChildren(topo, ...situacao, ...blocos);
+}
+
+async function tentarResumoDeNovo(r) {
+  if (r.automatico?.chave) return abrirAjustes({ avisoDaChave: `${textoDoAutomatico(r.automatico)} Confira a chave, salve e use “Resumir com a I.A.”.` });
+  await chrome.runtime.sendMessage({ tipo: 'pedir-automatico', id: r.id }).catch(() => {});
+  await recarregar();
 }
 
 function menuMais(r) {
@@ -528,9 +614,12 @@ function menuMais(r) {
         'button',
         { type: 'button', onclick: () => (fechar(), transcrever(r)) },
         r.transcricaoDe === 'audio' ? 'Transcrever pelo áudio de novo' : 'Transcrever pelo áudio',
-        el('small', { texto: 'Ouve a gravação com o Gemini, sem depender das legendas do Meet. Usa a chave dos Ajustes.' }),
+        el('small', { texto: 'Ouve a gravação com o Gemini, sem depender das legendas do Meet, e refaz o resumo. Usa a chave dos Ajustes.' }),
       ),
     );
+  }
+  if (r.resumo && estado.temChave && estado.falas.length && !automaticoAtivo(r)) {
+    itens.push(el('button', { type: 'button', onclick: () => (fechar(), resumirAgora(r)) }, 'Refazer o resumo', el('small', { texto: 'Resume de novo a transcrição que está na tela. O resumo de agora sai.' })));
   }
   if (r.transcricaoDe === 'audio' && r.temFalasDasLegendas) {
     itens.push(
@@ -736,6 +825,8 @@ async function selecionar(id) {
     estado.buscaNaReuniao = '';
     montarDetalhe(r);
   }
+  await medirVideos(r);
+  if (estado.id !== id) return;
   preencherCabecalho(r);
   preencherFaixas(r);
   preencherAcoes(r);
@@ -744,10 +835,16 @@ async function selecionar(id) {
 }
 
 // Atualização ao vivo (gravação em andamento) ou depois de terminar.
+let vezDoDetalhe = 0;
 async function atualizarDetalhe() {
   const r = atual();
   if (!r || !estado.ui) return;
-  estado.falas = await db.lerFalas(r.id);
+  const vez = ++vezDoDetalhe;
+  const falas = await db.lerFalas(r.id);
+  await medirVideos(r);
+  // a pessoa abriu outra reunião, ou veio uma atualização mais nova, enquanto isto lia
+  if (estado.id !== r.id || vez !== vezDoDetalhe) return;
+  estado.falas = falas;
   preencherCabecalho(r);
   preencherFaixas(r);
   preencherAcoes(r);
@@ -767,30 +864,6 @@ async function renomear(titulo) {
   r.titulo = limpo;
   renderLista();
   aviso('Título salvo.');
-}
-
-async function baixarBlob(blob, nome) {
-  const url = URL.createObjectURL(blob);
-  try {
-    const id = await chrome.downloads.download({ url, filename: `${C.PASTA_NO_PC}/${nome}`, conflictAction: 'uniquify', saveAs: false });
-    const ouvir = (d) => {
-      if (d.id === id && d.state && d.state.current !== 'in_progress') {
-        URL.revokeObjectURL(url);
-        chrome.downloads.onChanged.removeListener(ouvir);
-      }
-    };
-    chrome.downloads.onChanged.addListener(ouvir);
-    return id;
-  } catch (e) {
-    URL.revokeObjectURL(url);
-    throw e;
-  }
-}
-
-async function baixarTranscricao(r) {
-  const texto = '\ufeff' + C.transcricaoEmTexto(r, estado.falas);
-  await baixarBlob(new Blob([texto], { type: 'text/plain;charset=utf-8' }), `${C.nomeDeArquivo(r.titulo, r.inicio)} - transcrição.txt`);
-  aviso('Transcrição salva em Downloads › Reuniões iBPO.');
 }
 
 // O vídeo completo enquanto ele existir; depois, a versão leve.
@@ -909,12 +982,21 @@ async function deixarSoALeve(r) {
 }
 
 async function apagar(r) {
+  if (tarefa.rodando) return aviso('Espere terminar o que está em andamento.');
   const ok = await confirmar(
     'Apagar esta reunião?',
-    `“${r.titulo}” some desta lista, com a gravação e a transcrição. Isso não tem volta. Os arquivos que já estão em Downloads continuam no computador.`,
+    `“${r.titulo}” some desta lista, com a gravação e a transcrição. Isso não tem volta. Os arquivos que já estão em Downloads continuam no computador.${r.compartilhada ? ' O link compartilhado também é desligado.' : ''}`,
     'Apagar',
   );
   if (!ok) return;
+  if ((await db.lerReuniao(r.id))?.compartilhada) {
+    try {
+      await nuvem.desligarLink(r.id);
+    } catch (e) {
+      const mesmoAssim = await confirmar('O link continua ligado', `Não consegui desligar o link: ${e.message}. Se apagar agora, quem tem o link ainda abre a reunião, e só dá para desligar em ${nuvem.SERVIDOR.replace('https://', '')}, entrando com a mesma conta.`, 'Apagar mesmo assim');
+      if (!mesmoAssim) return;
+    }
+  }
   await db.apagarReuniao(r.id);
   liberarMidia();
   estado.id = null;
@@ -925,6 +1007,130 @@ async function apagar(r) {
   else renderBoasVindas();
   aviso('Reunião apagada.');
   atualizarEspaco();
+}
+
+// ------------------------------------------------------- compartilhar por link
+
+const temMidia = (r) => copias.temFonte(r, 'leve') || copias.temFonte(r, 'completo');
+
+/** A janela do link: criar, copiar, mudar quem vê, atualizar e desligar. */
+async function abrirCompartilhar(antes) {
+  const d = $('#compartilhar');
+  // sempre o que está guardado agora: quem pode ver pode ter mudado com a janela aberta
+  await nuvem.conferirLink(antes.id);
+  const c = (await db.lerReuniao(antes.id))?.compartilhada;
+  if (antes.compartilhada && !c) {
+    await recarregar();
+    aviso('O link desta reunião foi desligado.', 6000);
+  }
+  const r = { ...antes, compartilhada: c };
+  const sessao = await nuvem.lerSessao();
+  const fechar = () => d.close();
+  const escolha = (valor, titulo, texto) =>
+    el('label', { class: 'opcao' }, el('input', { type: 'radio', name: 'acesso', value: valor, checked: (c?.acesso || 'ibpo') === valor }), el('span', {}, el('strong', { texto: titulo }), el('small', { texto })));
+  const quem = [
+    escolha('ibpo', 'Só quem é da iBPO', 'A pessoa entra com o Google da iBPO para ver.'),
+    escolha('link', 'Qualquer pessoa com o link', 'Serve para o cliente. Quem recebe o link pode repassar.'),
+  ];
+  const acessoMarcado = () => d.querySelector('input[name=acesso]:checked').value;
+  const oQueVai = [temMidia(r) && (r.modo === 'audio' ? 'o áudio' : 'o vídeo leve'), estado.falas.length && 'a transcrição', r.resumo && 'o resumo'].filter(Boolean);
+  const lista = oQueVai.length > 1 ? `${oQueVai.slice(0, -1).join(', ')} e ${oQueVai.at(-1)}` : oQueVai[0];
+  const claro = (texto, onclick) => el('button', { type: 'button', class: 'botao botao-claro', onclick }, texto);
+  const primario = (texto, onclick) => el('button', { type: 'button', class: 'botao botao-primario', onclick }, texto);
+
+  const partes = [el('h2', { id: 'compartilhar-titulo', texto: c ? 'Reunião compartilhada' : 'Compartilhar esta reunião' })];
+  if (c) {
+    const campo = el('input', { type: 'text', readonly: true, value: c.link, 'aria-label': 'Link da reunião', onfocus: (e) => e.target.select() });
+    partes.push(el('div', { class: 'linha-do-link' }, campo, primario('Copiar', () => copiar(c.link, 'Link copiado.'))));
+  } else {
+    partes.push(el('p', { texto: `Vai para o servidor da iBPO: ${lista}. A gravação continua neste computador, e dá para desligar o link quando quiser.` }));
+  }
+  partes.push(...quem);
+  if (c && nuvem.mudouDepoisDeEnviar(r)) {
+    partes.push(el('p', { class: 'pequeno' }, 'O título, a transcrição ou o resumo mudou depois do envio. ', el('button', { type: 'button', class: 'link', onclick: () => (fechar(), enviarReuniao(r, acessoMarcado())) }, 'Atualizar o link')));
+  }
+  if (sessao) {
+    partes.push(el('p', { class: 'pequeno conta-da-nuvem' }, el('span', { texto: `Conta: ${sessao.email}` }), el('button', { type: 'button', class: 'link', onclick: () => (fechar(), trocarDeConta(r)) }, 'Trocar de conta')));
+  }
+  partes.push(
+    c
+      ? el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'botao botao-claro perigo', onclick: () => (fechar(), desligarLink(r)) }, 'Desligar o link'), claro('Fechar', fechar))
+      : el('div', { class: 'botoes' }, claro('Cancelar', fechar), primario('Criar o link', () => (fechar(), enviarReuniao(r, acessoMarcado())))),
+  );
+  const form = el('form', { method: 'dialog', onsubmit: (e) => e.preventDefault() }, partes);
+  if (c) form.addEventListener('change', (e) => e.target.name === 'acesso' && trocarAcesso(r, e.target.value, form));
+  d.replaceChildren(form);
+  if (!d.open) d.showModal();
+}
+
+async function trocarDeConta(r) {
+  try {
+    await nuvem.sair();
+    await nuvem.entrar();
+  } catch (e) {
+    aviso(`Não troquei de conta: ${e.message}.`, 9000);
+  }
+  await abrirCompartilhar(r);
+}
+
+async function enviarReuniao(r, acesso) {
+  try {
+    if (!(await nuvem.lerSessao())) await nuvem.entrar(); // antes da faixa de progresso: abre uma janela
+  } catch (e) {
+    return aviso(`Não compartilhei: ${e.message}.`, 9000);
+  }
+  const res = await executarTarefa([r.id], {
+    titulo: 'Compartilhando',
+    nome: () => r.titulo,
+    trabalho: async (id, aoProgredir) => {
+      const controle = new AbortController();
+      tarefa.aoCancelar = () => controle.abort();
+      // O vídeo completo é grande demais para mandar: primeiro faz a versão leve, que fica guardada.
+      const semLeve = r.modo !== 'audio' && !r.compartilhada && C.precisaDaLeve(r);
+      if (semLeve) await gerarLeveDaReuniao(id, (f) => aoProgredir(f * 0.5, 'fazendo a versão leve do vídeo'));
+      const inicio = semLeve ? 0.5 : 0;
+      return nuvem.compartilhar(id, { titulo: r.titulo, acesso, sinal: controle.signal, aoProgredir: (f, situacao) => aoProgredir(inicio + f * (1 - inicio), situacao) });
+    },
+  });
+  if (!res) return;
+  await recarregar();
+  if (res.feitos.length) {
+    const nova = atual();
+    if (nova?.id === r.id) await abrirCompartilhar(nova);
+    aviso(r.compartilhada ? 'Link atualizado.' : 'Link pronto.');
+  } else if (res.cancelado) aviso('Parado. A reunião não foi compartilhada.');
+  else if (res.falhas.length) aviso(`Não compartilhei: ${res.falhas[0].erro}.`, 9000);
+}
+
+async function trocarAcesso(r, acesso, form) {
+  const campos = [...form.querySelectorAll('input[name=acesso]')];
+  for (const x of campos) x.disabled = true;
+  try {
+    const ligado = await nuvem.mudarAcesso(r.id, acesso);
+    await recarregar();
+    if (!ligado) {
+      $('#compartilhar').close();
+      return aviso('Este link já tinha sido desligado.', 6000);
+    }
+    aviso(acesso === 'link' ? 'Agora qualquer pessoa com o link pode ver.' : 'Agora só quem é da iBPO pode ver.');
+  } catch (e) {
+    const valendo = (await db.lerReuniao(r.id))?.compartilhada?.acesso;
+    for (const x of campos) x.checked = x.value === valendo;
+    aviso(`Não mudou: ${e.message}.`, 9000);
+  }
+  for (const x of campos) x.disabled = false;
+}
+
+async function desligarLink(r) {
+  const ok = await confirmar('Desligar este link?', 'O vídeo e a transcrição são apagados do servidor, e quem tem o link não consegue mais abrir. A gravação continua neste computador.', 'Desligar');
+  if (!ok) return;
+  try {
+    await nuvem.desligarLink(r.id);
+    aviso('Link desligado.');
+  } catch (e) {
+    aviso(`Não desliguei: ${e.message}.`, 9000);
+  }
+  await recarregar();
 }
 
 // ------------------------------------------- versão leve das antigas e importar
@@ -1079,63 +1285,39 @@ async function gerarLeve(ids) {
 // Fora do `config`: o script que roda na página do Meet lê o config e não precisa da chave.
 const lerChaveDoGemini = () => db.lerAjuste('chave-do-gemini');
 
-const trechosProntos = new Map(); // reunião → trechos já transcritos, para continuar se um falhar
-
 function podeTranscrever(r) {
-  return r.status === 'pronta' && !r.semMidia;
+  return r.status === 'pronta' && !r.semMidia && !automaticoAtivo(r);
 }
 
-// A versão leve tem o mesmo áudio num arquivo ~20 vezes menor; se ela parou antes do fim, vale o completo.
-async function audioDaReuniao(r) {
-  const cancelado = () => tarefa.cancelar;
-  const fontes = [db.lerPedacosLeves, ...(r.soLeve ? [] : [db.lerPedacos])];
-  let melhor = null;
-  let erro = null;
-  for (const ler of fontes) {
-    const pedacos = await ler(r.id);
-    if (!pedacos.length) continue;
-    try {
-      const audio = await separarAudio(pedacosDosBlobs(pedacos.map((p) => p.blob)), { cancelado });
-      audio.fimMs = audio.blocos[audio.blocos.length - 1].tempoMs;
-      if (!melhor || audio.fimMs > melhor.fimMs + 1000) melhor = audio;
-      if (melhor.fimMs >= (r.duracaoMs || 0) - 10_000) break;
-    } catch (e) {
-      if (tarefa.cancelar) throw e;
-      erro = e;
-    }
-  }
-  if (!melhor) throw erro || new Error('o áudio desta reunião não está mais guardado');
-  return melhor;
-}
-
-async function transcreverReuniao(id, chave, aoProgredir) {
-  const r = await db.lerReuniao(id);
-  if (!r) throw new Error('a reunião não está mais na lista');
-  const controle = new AbortController();
-  tarefa.aoCancelar = () => controle.abort();
-  aoProgredir(0.02, 'separando o áudio');
-  const audio = await audioDaReuniao(r);
-  // As legendas dizem de quem é cada voz (as desta reunião, ou as guardadas numa transcrição anterior).
-  const legendas = r.transcricaoDe === 'audio' ? (await db.lerFalasDasLegendas(id)) || [] : await db.lerFalas(id);
-  if (!trechosProntos.has(id)) trechosProntos.set(id, new Map());
-  const falas = await transcreverPeloAudio(audio, {
-    chave,
-    legendas,
-    nomes: C.participantes(legendas),
-    aoProgredir,
-    sinal: controle.signal,
-    prontos: trechosProntos.get(id),
+// Trabalho com o Gemini mostrado na faixa do topo, que a pessoa pode parar.
+async function tarefaDoGemini(r, titulo, trabalho) {
+  const res = await executarTarefa([r.id], {
+    titulo,
+    nome: () => r.titulo,
+    trabalho: (id, aoProgredir) => {
+      const controle = new AbortController();
+      tarefa.aoCancelar = () => controle.abort();
+      return trabalho(id, { aoProgredir, sinal: controle.signal });
+    },
   });
-  const guardarAntiga = r.transcricaoDe !== 'audio' && legendas.length > 0;
-  await db.trocarFalas(
-    id,
-    falas,
-    // os participantes não mudam: "Pessoa 1" não serve para o nome da reunião nem para o filtro por pessoa
-    { transcricaoDe: 'audio', transcritaEm: Date.now(), ...(guardarAntiga ? { temFalasDasLegendas: true } : {}) },
-    { guardarAntiga },
-  );
-  trechosProntos.delete(id);
-  return falas.length;
+  if (res) await recarregar();
+  return res;
+}
+
+async function avisarFalhaDoGemini(falha, oQue) {
+  const texto = `Não consegui ${oQue}: ${falha.erro}.`;
+  if (falha.causa?.chave) await abrirAjustes({ avisoDaChave: texto });
+  else aviso(texto, 12000);
+}
+
+async function resumirAgora(r) {
+  const chave = await lerChaveDoGemini();
+  if (!chave) return abrirAjustes({ avisoDaChave: 'Para resumir aqui, cole a chave e salve.' });
+  const res = await tarefaDoGemini(r, 'Resumindo', (id, { aoProgredir, sinal }) => (aoProgredir(0.3, 'o Gemini está escrevendo o resumo'), resumirReuniao(id, chave, { sinal })));
+  if (!res) return;
+  if (res.feitos.length) aviso('Resumo pronto.');
+  else if (res.cancelado) aviso('Parado. Nada mudou.');
+  else if (res.falhas.length) await avisarFalhaDoGemini(res.falhas[0], 'resumir');
 }
 
 async function transcrever(r) {
@@ -1147,21 +1329,25 @@ async function transcrever(r) {
     'Transcrever pelo áudio?',
     `O áudio desta reunião (${C.formatarDuracao(r.duracaoMs)}) vai para o Gemini, do Google, usando a sua chave. Custo estimado: US$ ${custo === '0,00' ? '0,01' : custo}, ou nada na chave gratuita.${
       estado.falas.length ? ' A transcrição de agora é trocada pela nova.' : ''
-    }`,
+    } No fim, ele também resume a reunião.`,
     'Transcrever',
     { perigo: false },
   );
   if (!ok) return;
-  const res = await executarTarefa([r.id], { titulo: 'Transcrevendo pelo áudio', nome: () => r.titulo, trabalho: (id, aoProgredir) => transcreverReuniao(id, chave, aoProgredir) });
+  const res = await tarefaDoGemini(r, 'Transcrevendo pelo áudio', async (id, { aoProgredir, sinal }) => {
+    const falas = await transcreverReuniao(id, chave, { aoProgredir: (f, situacao) => aoProgredir(f * 0.9, situacao), sinal });
+    aoProgredir(0.92, 'o Gemini está escrevendo o resumo');
+    // a transcrição já está guardada: sem o resumo, ela continua valendo
+    const erro = await resumirReuniao(id, chave, { sinal }).then(() => null, (e) => e);
+    return { falas, erro };
+  });
   if (!res) return;
-  await recarregar();
-  if (res.feitos.length) aviso(`Transcrição pronta: ${plural(res.feitos[0], 'fala', 'falas')}.`, 6000);
-  else if (res.cancelado) aviso('Parado. A transcrição continua como estava.', 6000);
-  else if (res.falhas.length) {
-    const texto = `Não consegui transcrever: ${res.falhas[0].erro}.`;
-    if (res.falhas[0].causa?.chave) await abrirAjustes({ avisoDaChave: texto });
-    else aviso(texto, 12000);
+  if (res.feitos.length) {
+    const { falas, erro } = res.feitos[0];
+    aviso(`Transcrição pronta: ${plural(falas, 'fala', 'falas')}.${erro ? ` Não consegui resumir${erro.name === 'AbortError' ? '' : `: ${erro.message}`}.` : ' O resumo está abaixo do vídeo.'}`, erro ? 12000 : 6000);
   }
+  else if (res.cancelado) aviso('Parado. A transcrição continua como estava.', 6000);
+  else if (res.falhas.length) await avisarFalhaDoGemini(res.falhas[0], 'transcrever');
 }
 
 async function voltarParaAsLegendas(r) {
@@ -1295,6 +1481,8 @@ async function abrirAjustes({ avisoDaChave = '' } = {}) {
   f.avisarNoChat.checked = c.avisarNoChat;
   f.textoDoAviso.value = c.textoDoAviso;
   f.chaveDoGemini.value = (await lerChaveDoGemini()) || '';
+  f.automatico.checked = c.automatico !== false;
+  f.automatico.disabled = !f.chaveDoGemini.value;
   $('#versao').textContent = `Versão ${nomeDaVersao()}`;
   $('#procurar-atualizacao').hidden = !atualizacaoConfigurada();
   $('#aviso-da-chave').textContent = avisoDaChave;
@@ -1310,6 +1498,7 @@ async function salvarAjustes() {
     salvarNoPc: f.salvarNoPc.checked,
     copiaCompleta: f.copiaCompleta.checked,
     soLeveDepoisDeDias: f.soLeveDepoisDeDias.checked,
+    automatico: f.automatico.checked,
     seuNome: f.seuNome.value.trim(),
     avisarNoChat: f.avisarNoChat.checked,
     textoDoAviso: f.textoDoAviso.value.trim() || C.CONFIG_PADRAO.textoDoAviso,
@@ -1319,6 +1508,8 @@ async function salvarAjustes() {
   const chaveMudou = chave !== ((await lerChaveDoGemini()) || '');
   await chrome.storage.local.set({ config });
   if (chaveMudou) await db.salvarAjuste('chave-do-gemini', chave);
+  estado.temChave = Boolean(chave);
+  if (chaveMudou && atual() && estado.ui) preencherAcoes(atual());
   aviso('Ajustes salvos.');
   if (chaveMudou && chave) conferirChaveSalva(chave);
   if (config.soLeveDepoisDeDias) chrome.runtime.sendMessage({ tipo: 'arrumar-espaco' }).catch(() => {});
@@ -1328,7 +1519,7 @@ async function salvarAjustes() {
 async function conferirChaveSalva(chave) {
   try {
     await conferirChave(chave);
-    aviso('Ajustes salvos. O Gemini aceitou a chave: já dá para transcrever pelo áudio.', 7000);
+    aviso(`Ajustes salvos. O Gemini aceitou a chave${estado.config.automatico === false ? ': já dá para transcrever pelo áudio e resumir' : ': as próximas reuniões serão transcritas e resumidas sozinhas'}.`, 7000);
   } catch (e) {
     aviso(`Ajustes salvos, mas ${e?.message || e}.`, 12000);
   }
@@ -1447,6 +1638,9 @@ $('#abrir-ajustes').addEventListener('click', () => abrirAjustes());
 $('#form-ajustes').salvarNoPc.addEventListener('change', (e) => {
   $('#form-ajustes').copiaCompleta.disabled = !e.target.checked;
 });
+$('#form-ajustes').chaveDoGemini.addEventListener('input', (e) => {
+  $('#form-ajustes').automatico.disabled = !e.target.value.trim();
+});
 $('#importar').addEventListener('click', () => importar());
 $('#ajustes').addEventListener('close', () => {
   if ($('#ajustes').returnValue === 'salvar') salvarAjustes();
@@ -1468,6 +1662,7 @@ window.addEventListener('hashchange', () => {
 async function iniciar() {
   const { config } = await chrome.storage.local.get('config');
   estado.config = { ...C.CONFIG_PADRAO, ...(config || {}) };
+  estado.temChave = Boolean(await lerChaveDoGemini());
   await chrome.runtime.sendMessage({ tipo: 'conferir' }).catch(() => {});
   estado.reunioes = await lerReunioes();
   renderLista();

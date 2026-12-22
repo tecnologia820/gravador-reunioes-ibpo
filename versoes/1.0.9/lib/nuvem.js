@@ -1,0 +1,225 @@
+/*
+ * Compartilhar uma reunião por link, no servidor da iBPO (pasta reunioes-ibpo-nuvem).
+ *
+ * Só sobe a reunião que a pessoa escolher: a versão leve do vídeo, a transcrição e o resumo. A
+ * pessoa entra com o Google; aqui fica só o código da sessão, que o servidor pode cancelar.
+ *
+ * Enquanto SERVIDOR estiver vazio, o botão Compartilhar não aparece.
+ */
+import './comum.js';
+import * as db from './db.js';
+import { resumoEmBlocos } from './resumo.js';
+
+const C = globalThis.GravadorComum;
+
+export const SERVIDOR = '';
+const SESSAO = 'sessao-da-nuvem';
+const TENTATIVAS = 3;
+
+export class ErroDaNuvem extends Error {
+  constructor(mensagem, status = 0) {
+    super(mensagem);
+    this.name = 'ErroDaNuvem';
+    this.status = status; // 0: nem chegou no servidor
+  }
+}
+
+export const lerSessao = () => db.lerAjuste(SESSAO);
+
+/** Lê o endereço em que o login terminou. Puro. */
+export function lerVoltaDoLogin(endereco, estado) {
+  const p = new URLSearchParams(String(endereco || '').split('#')[1] || '');
+  if (p.get('estado') !== estado) throw new ErroDaNuvem('o login não terminou');
+  if (p.get('erro') === 'sem-acesso') throw new ErroDaNuvem('esta conta do Google não tem acesso. Entre com a da iBPO, ou peça para a Matriz liberar o seu e-mail', 403);
+  const codigo = p.get('sessao') || '';
+  if (!/^[\w-]{43}$/.test(codigo)) throw new ErroDaNuvem('o login não terminou');
+  return codigo;
+}
+
+/** Abre a janela de login do Google e guarda a sessão. Devolve `{ codigo, email, nome }`. */
+export async function entrar() {
+  const estado = crypto.randomUUID();
+  let volta;
+  try {
+    volta = await chrome.identity.launchWebAuthFlow({ url: `${SERVIDOR}/api/entrar?extensao=${estado}`, interactive: true });
+  } catch (e) {
+    console.warn('[Gravador] login', e);
+    throw new ErroDaNuvem('a janela de login fechou antes de terminar');
+  }
+  const codigo = lerVoltaDoLogin(volta, estado);
+  const { email, nome } = await pedir('/api/eu', { codigo });
+  const sessao = { codigo, email, nome };
+  await db.salvarAjuste(SESSAO, sessao);
+  return sessao;
+}
+
+export async function sair() {
+  const s = await lerSessao();
+  await db.salvarAjuste(SESSAO, null);
+  if (s) await pedir('/api/sair', { codigo: s.codigo, metodo: 'POST' }).catch(() => {});
+}
+
+async function pedir(caminho, { codigo, metodo = 'GET', json, corpo, sinal } = {}) {
+  let r;
+  try {
+    r = await fetch(`${SERVIDOR}${caminho}`, {
+      method: metodo,
+      headers: { Authorization: `Bearer ${codigo}`, ...(json ? { 'Content-Type': 'application/json' } : {}) },
+      body: json ? JSON.stringify(json) : corpo,
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: sinal,
+    });
+  } catch (e) {
+    if (e?.name === 'AbortError') throw e;
+    throw new ErroDaNuvem('sem resposta do servidor. Confira a internet');
+  }
+  const dados = await r.json().catch(() => null);
+  if (!r.ok) throw new ErroDaNuvem(dados?.erro || `o servidor respondeu ${r.status}`, r.status);
+  return dados;
+}
+
+/** Pede com a sessão guardada; se ela venceu, abre o login uma vez e repete. */
+async function comSessao(trabalho) {
+  const s = (await lerSessao()) || (await entrar());
+  try {
+    return await trabalho(s);
+  } catch (e) {
+    if (e?.status !== 401) throw e;
+    await db.salvarAjuste(SESSAO, null);
+    return trabalho(await entrar());
+  }
+}
+
+async function insistir(trabalho, sinal) {
+  for (let n = 1; ; n++) {
+    try {
+      return await trabalho();
+    } catch (e) {
+      const passageiro = e instanceof ErroDaNuvem && (e.status === 0 || e.status >= 500) && e.status !== 507;
+      if (!passageiro || n >= TENTATIVAS || sinal?.aborted) throw e;
+      await new Promise((ok) => setTimeout(ok, 1500 * n));
+    }
+  }
+}
+
+/** O que a página do link mostra além do vídeo. Puro. */
+export function dadosDaPagina(r, falas, nome) {
+  return {
+    falas: (falas || []).map((f) => ({ quem: f.quem === 'Você' && nome ? nome : f.quem, texto: f.texto, ms: Math.round(f.inicioMs) || 0 })),
+    resumo: resumoEmBlocos(r.resumo),
+  };
+}
+
+/** Título, transcrição ou resumo mudaram depois do envio? */
+export function mudouDepoisDeEnviar(r) {
+  const c = r?.compartilhada;
+  return Boolean(c) && (c.titulo !== r.titulo || (r.resumo?.em || 0) > c.em || (r.transcritaEm || 0) > c.em);
+}
+
+/** O arquivo que vai para o link: a versão leve; sem ela, o que houver. `null` quando não há mais mídia. */
+async function midiaDaReuniao(r) {
+  if (r.semMidia) return null;
+  const blob = r.modo === 'audio' ? null : await db.arquivoLeve(r.id, r.mimeLeve);
+  return blob || (await db.arquivoDaReuniao(r.id, r.mime));
+}
+
+/**
+ * Envia (ou atualiza) a reunião e guarda o link nela. Reenviar não manda o vídeo de novo.
+ * `titulo` é o que aparece na lista.
+ */
+export async function compartilhar(id, { titulo, acesso, aoProgredir = () => {}, sinal } = {}) {
+  const em = Date.now(); // antes de ler: o que mudar daqui em diante ainda não foi
+  const r = await db.lerReuniao(id);
+  if (!r) throw new Error('a reunião não está mais na lista');
+  const falas = await db.lerFalas(id);
+  const antes = r.compartilhada;
+  return comSessao(async (s) => {
+    if (antes) exigirMesmaConta(antes, s);
+    const midia = await midiaDaReuniao(r);
+    if (!antes && !midia && !falas.length) throw new Error('esta reunião não tem gravação nem transcrição para compartilhar');
+    // O vídeo que já está lá continua valendo, mesmo que o daqui tenha sido apagado.
+    const quer = antes || { modo: midia ? (r.modo === 'audio' ? 'audio' : 'video') : 'texto', tamanho: midia?.size || 0 };
+    const comecar = ({ modo, tamanho }) =>
+      pedir('/api/envios', { codigo: s.codigo, metodo: 'POST', sinal, json: { chaveLocal: id, acesso: antes ? 'manter' : acesso, modo, tamanho, titulo, inicio: Math.round(r.inicio) || 0, duracaoMs: Math.round(r.duracaoMs) || 0 } });
+    aoProgredir(0.01, 'falando com o servidor');
+    let vai = quer;
+    let envio = await comecar(vai).catch(async (e) => {
+      if (!antes || e?.status !== 404) throw e;
+      await esquecerLink(id); // foi desligado pela página: não religa sozinho
+      throw new ErroDaNuvem('este link foi desligado. Para criar outro, clique em Compartilhar', 404);
+    });
+    if (envio.enviarVideo && midia?.size !== vai.tamanho) {
+      // o servidor não tem mais aquele vídeo: vale o que há aqui agora
+      vai = { modo: midia ? (r.modo === 'audio' ? 'audio' : 'video') : 'texto', tamanho: midia?.size || 0 };
+      envio = await comecar(vai);
+    }
+    const base = `/api/envios/${envio.id}`;
+    try {
+      const pronto = await enviarConteudo({ base, envio, midia, pagina: dadosDaPagina({ ...r, titulo }, falas, s.nome), codigo: s.codigo, aoProgredir, sinal });
+      const compartilhada = { id: pronto.id, link: pronto.link, acesso: pronto.acesso, conta: s.email, em, titulo, modo: vai.modo, tamanho: vai.tamanho };
+      if (!(await db.atualizarReuniao(id, (x) => ({ ...x, compartilhada })))) throw new Error('a reunião foi apagada enquanto era enviada');
+      return compartilhada;
+    } catch (e) {
+      // Parado ou sem internet no primeiro envio: nada pela metade fica no servidor.
+      if (!antes) await pedir(base, { codigo: s.codigo, metodo: 'DELETE' }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+async function enviarConteudo({ base, envio, midia, pagina, codigo, aoProgredir, sinal }) {
+  const mandar = (caminho, op) => insistir(() => pedir(`${base}/${caminho}`, { codigo, sinal, ...op }), sinal);
+  await mandar('dados', { metodo: 'PUT', corpo: new Blob([JSON.stringify(pagina)]) });
+  const partes = [];
+  for (let i = 0; envio.enviarVideo && i < midia.size; i += envio.tamanhoDaParte) {
+    aoProgredir(0.03 + 0.94 * (i / midia.size), `enviando ${C.formatarTamanho(i || 1)} de ${C.formatarTamanho(midia.size)}`);
+    partes.push(await mandar(`partes/${partes.length + 1}`, { metodo: 'PUT', corpo: midia.slice(i, i + envio.tamanhoDaParte) }));
+  }
+  return mandar('concluir', { metodo: 'POST', json: { partes } });
+}
+
+// Outra conta criaria um segundo link, e o primeiro ficaria ligado sem ninguém ver.
+function exigirMesmaConta(c, s) {
+  if (s.email !== c.conta) throw new ErroDaNuvem(`este link foi criado com a conta ${c.conta}. Troque de conta para mexer nele`, 403);
+}
+
+/** Muda ou apaga o que já está no link. Devolve null quando o link não existe mais. */
+async function noLink(id, metodo, json) {
+  const c = (await db.lerReuniao(id))?.compartilhada;
+  if (!c) return null;
+  return comSessao(async (s) => {
+    exigirMesmaConta(c, s);
+    return pedir(`/api/envios/${c.id}`, { codigo: s.codigo, metodo, json }).catch((e) => {
+      if (e?.status === 404) return null; // já foi desligado, pela página do link por exemplo
+      throw e;
+    });
+  });
+}
+
+const esquecerLink = (id) => db.atualizarReuniao(id, ({ compartilhada: _, ...x }) => x);
+
+/** O link pode ter sido mudado ou desligado pela página dele: atualiza o que está guardado aqui, sem abrir login. */
+export async function conferirLink(id) {
+  const c = (await db.lerReuniao(id))?.compartilhada;
+  const s = c && (await lerSessao());
+  if (!s || s.email !== c.conta) return;
+  try {
+    const { acesso } = await pedir(`/api/envios/${c.id}`, { codigo: s.codigo, sinal: AbortSignal.timeout(6000) });
+    if (acesso !== c.acesso) await db.atualizarReuniao(id, (x) => (x.compartilhada ? { ...x, compartilhada: { ...x.compartilhada, acesso } } : x));
+  } catch (e) {
+    if (e?.status === 404) await esquecerLink(id);
+  }
+}
+
+/** Devolve false se o link não existe mais. */
+export async function mudarAcesso(id, acesso) {
+  const res = await noLink(id, 'PATCH', { acesso });
+  await (res ? db.atualizarReuniao(id, (x) => (x.compartilhada ? { ...x, compartilhada: { ...x.compartilhada, acesso } } : x)) : esquecerLink(id));
+  return Boolean(res);
+}
+
+export async function desligarLink(id) {
+  await noLink(id, 'DELETE');
+  await esquecerLink(id);
+}

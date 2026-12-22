@@ -1,6 +1,6 @@
 # Gravador de Reuniões iBPO
 
-Grava as reuniões do Google Meet (vídeo e áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet, a não ser que você use “Transcrever pelo áudio” (opcional, com a sua chave do Gemini).
+Grava as reuniões do Google Meet (vídeo e áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet, a não ser que você coloque a sua chave do Gemini nos Ajustes (opcional): aí o áudio das reuniões vai para o Google, que transcreve e resume.
 
 ## Instalar (uma vez só, 2 minutos)
 
@@ -36,8 +36,9 @@ Clique no ícone da iBPO na barra do Chrome. Em **Minhas reuniões** você tem:
 - todas as gravações, por dia, com a busca no alto (título, pessoa ou qualquer coisa dita) e filtros por período (hoje, 7 dias, este mês, mês passado ou entre datas) e por pessoa;
 - o nome da reunião vem do evento do Google Agenda; sem evento, ela leva o nome de quem estava ("Reunião com Ana Souza"). Clique no título para trocar;
 - o vídeo com a transcrição ao lado: clique numa fala para ir àquele momento;
-- **Copiar para resumir na I.A.**: copia a transcrição com um pedido de resumo (dores, decisões, próximos passos e pontos para a passagem de bastão). Cole no ChatGPT, Claude ou Gemini;
-- **Baixar** a transcrição (.txt), o vídeo leve ou o vídeo completo.
+- **Baixar vídeo**: escolha a qualidade, 720p (original, enquanto ela estiver guardada) ou 540p (leve, cerca de 20 vezes menor);
+- **Copiar transcrição**: copia tudo o que foi dito, com nomes e minutos;
+- o **resumo** da reunião (contexto, dores, o que foi combinado, próximos passos e pontos de atenção), feito sozinho para quem tem a chave do Gemini. Sem a chave, o botão **Copiar para resumir na I.A.** copia a transcrição com o pedido de resumo: cole no ChatGPT, Claude ou Gemini.
 
 Além disso, ao terminar cada reunião uma cópia vai sozinha para **Downloads › Reuniões iBPO** (vídeos `.webm`, que abrem no próprio Chrome ou no VLC, e transcrição `.txt`):
 
@@ -47,16 +48,17 @@ Além disso, ao terminar cada reunião uma cópia vai sozinha para **Downloads �
 
 Dá para desligar as cópias nos Ajustes.
 
-## Transcrever pelo áudio (opcional)
+## Transcrever e resumir sozinho, com o Gemini (opcional)
 
-Esqueceu de ligar as legendas, ou a transcrição delas saiu ruim? O gravador também pode ouvir a gravação com o Gemini, do Google. Cada pessoa usa a sua própria chave, que fica só no computador dela.
+Com uma chave do Gemini, do Google, o gravador ouve cada reunião quando ela termina, transcreve melhor do que as legendas e escreve o resumo. Cada pessoa usa a sua própria chave, que fica só no computador dela.
 
 1. Crie a chave em https://aistudio.google.com/apikey, com a conta Google da empresa.
 2. Em **Minhas reuniões**, clique na engrenagem, cole a chave em **Chave do Gemini** e salve. A tela avisa se o Google aceitou.
-3. Abra a reunião e clique em **Transcrever pelo áudio** (nas que já têm transcrição, fica em **Mais**). Deixe a aba aberta até terminar.
+3. Pronto: as próximas reuniões saem transcritas e resumidas sozinhas, alguns minutos depois do fim. Nas antigas, use **Resumir com a I.A.** ou **Mais › Transcrever pelo áudio**.
 
-- **Antes de usar com reunião de cliente, ative a cobrança** na conta da chave (cerca de US$ 0,19 por hora de reunião). Na chave gratuita, o Google pode usar o áudio para melhorar os produtos dele.
-- O áudio só vai para o Google quando você clica e confirma. O vídeo não vai.
+- **Antes de usar com reunião de cliente, ative a cobrança** na conta da chave (cerca de US$ 0,25 por hora de reunião). Na chave gratuita, o Google pode usar o áudio para melhorar os produtos dele.
+- Com a chave, o áudio de toda reunião gravada vai para o Google. Para escolher reunião por reunião, desligue **Com a chave, transcrever e resumir sozinho** nos Ajustes. O vídeo nunca vai.
+- O resumo é feito por I.A.: confira nomes, valores e prazos antes de usar.
 - Com legendas na reunião, os nomes vêm delas. Sem legendas, aparece "Pessoa 1", "Pessoa 2".
 - A transcrição das legendas fica guardada: **Mais › Voltar para a transcrição das legendas**.
 - Não mande a sua chave para ninguém: quem tem a chave gasta na sua conta.

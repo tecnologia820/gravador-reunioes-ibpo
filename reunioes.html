@@ -120,15 +120,22 @@
           <input name="seuNome" type="text" maxlength="60" placeholder="O Meet mostra “Você” nas suas falas" />
         </label>
         <label class="campo"
-          ><span>Chave do Gemini, para transcrever pelo áudio (opcional)</span>
+          ><span>Chave do Gemini, para transcrever pelo áudio e resumir (opcional)</span>
           <input name="chaveDoGemini" class="segredo" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Cole aqui a chave criada no Google AI Studio" aria-describedby="aviso-da-chave" />
           <strong id="aviso-da-chave" class="aviso-da-chave" role="alert" hidden></strong>
           <small
-            >Transcreve mesmo sem as legendas do Meet. Ao usar, o áudio da reunião vai para o Google. Com a cobrança ativa na conta da chave, custa cerca de US$ 0,19 por hora e o Google
+            >Transcreve mesmo sem as legendas do Meet. O áudio da reunião vai para o Google. Com a cobrança ativa na conta da chave, custa cerca de US$ 0,25 por hora e o Google
             não usa o áudio para treinar; na chave gratuita, ele pode usar. A chave fica só neste computador.
             <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Criar a chave</a></small
           >
         </label>
+        <label class="opcao"
+          ><input type="checkbox" name="automatico" />
+          <span
+            ><strong>Com a chave, transcrever e resumir sozinho ao terminar cada reunião</strong
+            ><small>O áudio de toda reunião gravada vai para o Google. Desligue para escolher reunião por reunião.</small></span
+          ></label
+        >
         <label class="opcao"
           ><input type="checkbox" name="avisarNoChat" />
           <span><strong>Avisar no chat da reunião ao começar a gravar</strong><small>Por transparência com os participantes (LGPD).</small></span></label
@@ -157,6 +164,8 @@
         </div>
       </form>
     </dialog>
+
+    <dialog id="compartilhar" class="dialogo dialogo-pequeno" aria-labelledby="compartilhar-titulo"></dialog>
 
     <div id="aviso" class="aviso" role="status" hidden></div>
 

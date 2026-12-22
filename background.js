@@ -4,10 +4,12 @@
  *  - ao terminar, grava a duração no arquivo e salva as cópias em Downloads/Reuniões iBPO,
  *    recomeçando sozinho a que parar no meio (desde a 1.0.7);
  *  - fecha gravações que ficaram pela metade (aba ou Chrome fechados no meio);
+ *  - para quem tem a chave do Gemini, pede a transcrição pelo áudio e o resumo (desde a 1.0.9);
  *  - depois de 3 dias, deixa só a versão leve do vídeo (desde a 1.0.4);
  *  - confere se há versão nova da extensão.
  */
 import './lib/comum.js';
+import * as automatico from './lib/automatico.js';
 import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
 import { blobComDuracao } from './lib/webm.js';
@@ -144,6 +146,7 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
   }
   const falas = await db.lerFalas(id);
   const config = await lerConfig().catch(() => C.CONFIG_PADRAO);
+  const temChave = Boolean(await db.lerAjuste('chave-do-gemini').catch(() => null));
   const pessoas = C.participantes(falas);
   const terminada = (x) => ({
     ...x,
@@ -162,7 +165,7 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
   // as cópias são marcadas junto: se tudo fechar agora, elas saem na próxima abertura
   const pronta = await db.atualizarReuniao(id, (x) => {
     const nova = terminada(x);
-    return { ...nova, copias: copias.copiasAoTerminar(nova, config) };
+    return { ...nova, copias: copias.copiasAoTerminar(nova, config), automatico: automatico.automaticoAoTerminar(nova, config, temChave) };
   });
   avisarTelas(id);
   return pronta;
@@ -295,7 +298,76 @@ async function passoDasCopias() {
   }
   // 4. O documento invisível só fecha sem nada em andamento: fechado no meio da montagem, o
   // vídeo nunca chegava a Downloads (era o que acontecia nos computadores lentos até a 1.0.6).
-  if (!ocupado && !proxima && (await chrome.offscreen.hasDocument())) await chrome.offscreen.closeDocument().catch(() => {});
+  // A transcrição pelo áudio usa o mesmo documento.
+  const transcrevendo = (await db.listarReunioes()).some((r) => r.automatico?.estado === 'fazendo');
+  if (!ocupado && !proxima && !transcrevendo && (await chrome.offscreen.hasDocument())) await chrome.offscreen.closeDocument().catch(() => {});
+}
+
+// ----------------------------------- transcrição e resumo sozinhos (Gemini)
+// As regras estão em lib/automatico.js; quem trabalha é o documento invisível, porque o Chrome
+// encerra este service worker antes de o Gemini terminar de ouvir uma reunião longa.
+
+let filaDoAutomatico = Promise.resolve();
+
+function continuarAutomatico() {
+  filaDoAutomatico = filaDoAutomatico.then(passoDoAutomatico).catch((e) => console.warn('[Gravador] resumo', e));
+  return filaDoAutomatico;
+}
+
+async function marcarAutomatico(id, mudar) {
+  await db.atualizarReuniao(id, (x) => (x.automatico ? { ...x, automatico: mudar(x.automatico) } : x));
+  avisarTelas(id);
+}
+
+async function passoDoAutomatico() {
+  // 1. O que parou no meio (navegador fechado, documento encerrado) volta para a fila.
+  for (const r of await db.listarReunioes()) {
+    if (r.automatico?.estado !== 'fazendo') continue;
+    if (await chrome.offscreen.hasDocument()) {
+      // Documento aberto e sem sinal há muito tempo: o computador dormiu. Quem já está fazendo continua (não é uma tentativa nova).
+      if (Date.now() - r.automatico.em >= automatico.SEM_SINAL_MS) await comecarAutomatico(r.id);
+    } else await marcarAutomatico(r.id, (a) => automatico.depoisDeFalhar(a, 'parou no meio', { cortado: true }));
+  }
+  // 2. Começa a próxima. 3. Enquanto houver alguma esperando a vez, um alarme volta aqui.
+  const id = automatico.proximaAutomatica(await db.listarReunioes());
+  if (id) await comecarAutomatico(id);
+  if ((await db.listarReunioes()).some(automatico.automaticoAtivo)) {
+    if (!(await chrome.alarms.get('automatico'))) await chrome.alarms.create('automatico', { delayInMinutes: 1, periodInMinutes: 1 });
+  } else {
+    await chrome.alarms.clear('automatico');
+  }
+}
+
+async function comecarAutomatico(id) {
+  // marcado antes de abrir o documento: assim as cópias não o fecham
+  await marcarAutomatico(id, (a) => ({ ...a, estado: 'fazendo', etapa: 'transcrevendo', em: Date.now() }));
+  try {
+    await garantirOffscreen();
+    const ok = await falarComOffscreen({ tipo: 'automatico', id });
+    if (!ok?.recebido) throw new Error('não começou');
+  } catch (e) {
+    await marcarAutomatico(id, (a) => automatico.depoisDeFalhar(a, String(e?.message || e)));
+  }
+}
+
+/** Botão "Tentar de novo" do resumo. */
+async function pedirAutomatico(id) {
+  await marcarAutomatico(id, (a) => (a.estado === 'fazendo' ? a : { estado: 'pendente', tentativas: 0 }));
+  await continuarAutomatico();
+}
+
+async function aoAcabarAutomatico({ id, erro, definitivo, chave }) {
+  const config = await lerConfig();
+  await db.atualizarReuniao(id, (x) => {
+    if (!x.automatico) return x;
+    const nova = { ...x, automatico: erro ? automatico.depoisDeFalhar(x.automatico, erro, { definitivo, chave }) : { estado: 'pronto' } };
+    // sem legendas, a transcrição só passou a existir agora
+    if (config.salvarNoPc && x.copias && !x.copias.transcricao && copias.temFonte(nova, 'transcricao')) nova.copias = { ...x.copias, transcricao: copias.copiaNova() };
+    return nova;
+  });
+  avisarTelas(id);
+  await continuarAutomatico();
+  await continuarCopias(); // salva a transcrição que esperava e fecha o documento se não houver mais nada
 }
 
 async function garantirOffscreen() {
@@ -304,7 +376,7 @@ async function garantirOffscreen() {
     await chrome.offscreen.createDocument({
       url: 'offscreen.html',
       reasons: ['BLOBS'],
-      justification: 'Montar o arquivo da reunião para salvar no computador.',
+      justification: 'Montar o arquivo da reunião para salvar no computador e separar o áudio para a transcrição.',
     });
   } catch (e) {
     if (!/single offscreen/i.test(String(e?.message))) throw e;
@@ -368,6 +440,7 @@ async function aoMontarCopia({ id, parte, url, erro }) {
 async function salvarNoPc(id) {
   const config = await lerConfig();
   await db.atualizarReuniao(id, (r) => (r.status !== 'pronta' || r.copias ? r : { ...r, copias: copias.copiasAoTerminar(r, config) }));
+  await continuarAutomatico();
   await continuarCopias();
 }
 
@@ -534,6 +607,20 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
     aoMontarCopia(msg).catch((e) => console.warn('[Gravador] cópia no PC', e));
     return false;
   }
+  if (msg.tipo === 'pedir-automatico' && msg.id) {
+    pedirAutomatico(msg.id)
+      .then(() => responder({ ok: true }))
+      .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
+    return true;
+  }
+  if (msg.tipo === 'automatico-acabou' && msg.id) {
+    aoAcabarAutomatico(msg).catch((e) => console.warn('[Gravador] resumo', e));
+    return false;
+  }
+  if (msg.tipo === 'automatico-andou' && msg.id) {
+    avisarTelas(msg.id);
+    return false;
+  }
   if (msg.tipo === 'arrumar-espaco') {
     deixarSoALeveDasAntigas()
       .then((n) => responder({ ok: true, trocadas: n }))
@@ -592,6 +679,7 @@ async function conferirResultadoDaAtualizacao() {
 chrome.alarms.onAlarm.addListener((alarme) => {
   if (alarme.name === 'procurar-atualizacao') procurarAtualizacao({ abrirTela: true }).catch((e) => console.warn('[Gravador] atualização', e));
   if (alarme.name === 'copias') continuarCopias();
+  if (alarme.name === 'automatico') continuarAutomatico();
   if (alarme.name === 'arrumar-espaco') deixarSoALeveDasAntigas().catch((e) => console.warn('[Gravador] versão leve', e));
 });
 
@@ -600,6 +688,7 @@ async function aoIniciar() {
   await chrome.alarms.create('arrumar-espaco', { delayInMinutes: 2, periodInMinutes: 180 });
   await conferirResultadoDaAtualizacao().catch(() => {});
   await fecharGravacoesSoltas().catch((e) => console.warn('[Gravador] gravações soltas', e));
+  await continuarAutomatico();
   await retomarCopias().catch((e) => console.warn('[Gravador] cópias', e));
 }
 
