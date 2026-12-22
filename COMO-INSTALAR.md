@@ -78,7 +78,7 @@ Desinstalar o gravador apaga as reuniões de dentro do Chrome, mas a cópia em *
 | --- | --- |
 | O botão não aparece no Meet | Recarregue a página do Meet (F5). Ele só aparece depois que você entra na chamada. |
 | "Faltou o áudio" | Clique em Gravar de novo e deixe ligado **Compartilhar áudio da guia** na janela do Chrome. |
-| A transcrição ficou vazia ou em outro idioma | Abra a reunião em **Minhas reuniões**: ela diz o que aconteceu com as legendas (desligadas, botão "CC" escondido em "Mais opções", idioma). No Meet: **Configurações › Legendas** e escolha Português. Para recuperar essa reunião, use **Transcrever pelo áudio**. |
+| A transcrição ficou vazia ou em outro idioma | Abra a reunião em **Minhas reuniões**: ela diz o que aconteceu com as legendas (desligadas, sem fala, idioma). Para ligar à mão: botão **Legendas e tradução** › **Ativar legendas**, ou a tecla C. No Meet: **Configurações › Legendas** e escolha Português. Para recuperar essa reunião, use **Transcrever pelo áudio**. |
 | "O Gemini não aceitou a chave" | Copie a chave de novo no Google AI Studio e cole inteira nos Ajustes. |
 | "O limite de uso da chave foi atingido" | Espere um pouco e tente de novo, ou ative a cobrança na conta da chave. O que já foi transcrito não é cobrado de novo, se a aba continuar aberta. |
 | O download da gravação para no meio | Atualize para a versão 1.0.7: a cópia recomeça sozinha. Se aparecer "falta espaço no disco", libere espaço e clique em **Tentar de novo**. Em notebook lento, use o **vídeo leve**. |

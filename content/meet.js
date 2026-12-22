@@ -71,6 +71,11 @@
     return null;
   }
 
+  /*
+   * O Meet tem dois formatos de botão na barra, e nos dois o aria-pressed diz se as legendas estão ligadas:
+   *  - "Ativar legendas (c)": o clique liga direto;
+   *  - "Legendas e tradução" (visto em dez/2026): o clique só abre um menu, e o "Ativar legendas" fica dentro dele.
+   */
   function botaoDeLegendas() {
     for (const b of document.querySelectorAll('button[aria-pressed][aria-label]')) {
       if (ROTULO_LEGENDA.test(b.getAttribute('aria-label'))) return b;
@@ -92,13 +97,82 @@
     return [...document.querySelectorAll('[role="region"][aria-label]')].some((r) => ROTULO_LEGENDA.test(r.getAttribute('aria-label')));
   }
 
-  function ligarLegendas() {
-    const b = botaoDeLegendas();
-    if (b && b.getAttribute('aria-pressed') !== 'true') {
-      b.click();
-      return true;
+  const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Espera até `teste()` devolver algo; no fim do prazo, devolve o que houver.
+  async function esperarPor(teste, ms) {
+    const fim = Date.now() + ms;
+    while (!teste() && Date.now() < fim) await dormir(100);
+    return teste();
+  }
+
+  const soAbreMenu = (b) => b.hasAttribute('aria-haspopup');
+
+  // O "Ativar legendas" que aparece dentro de um menu aberto (nunca o "Desativar").
+  function itemDeLigarLegendas() {
+    for (const b of document.querySelectorAll('[role="dialog"] button, [role="menu"] button, [role="menuitem"], [role="menuitemcheckbox"]')) {
+      if (b.getAttribute('aria-checked') === 'true' || !b.getClientRects().length) continue;
+      if (C.rotuloLigaLegendas(b.getAttribute('aria-label') || C.linhasUteis(b.innerText).join(' '))) return b;
     }
-    return false;
+    return null;
+  }
+
+  // "Mais opções para Fulano" (o de cada pessoa) não serve.
+  function botaoMaisOpcoes() {
+    const botoes = [...document.querySelectorAll('button[aria-label][aria-haspopup]')];
+    return botoes.find((b) => /^(mais opções|more options|más opciones)$/i.test(b.getAttribute('aria-label').trim())) || null;
+  }
+
+  // Atalho do próprio Meet. É liga/desliga: só vale com a certeza de que elas estão desligadas.
+  function apertarTeclaC() {
+    for (const tipo of ['keydown', 'keypress', 'keyup']) {
+      document.body.dispatchEvent(
+        new KeyboardEvent(tipo, { key: 'c', code: 'KeyC', keyCode: 67, which: 67, bubbles: true, cancelable: true }),
+      );
+    }
+  }
+
+  async function ligarPeloMenu(botao) {
+    const jaAberto = botao.getAttribute('aria-expanded') === 'true';
+    if (!jaAberto) botao.click();
+    const item = await esperarPor(itemDeLigarLegendas, 1500);
+    item?.click();
+    const ligou = item ? await esperarPor(legendasLigadas, 2500) : false;
+    // fecha o menu que o gravador abriu (não um que a pessoa já tinha aberto); a animação do Meet leva quase 1 s
+    const fechado = () => !botao.isConnected || botao.getAttribute('aria-expanded') !== 'true';
+    for (let i = 0; !jaAberto && !fechado() && i < 2; i++) {
+      botao.click();
+      await esperarPor(fechado, 1500);
+    }
+    return ligou;
+  }
+
+  let ligandoLegendas = null;
+
+  // Uma tentativa por vez: duas juntas apertariam a tecla C duas vezes, e a segunda desligaria.
+  function ligarLegendas() {
+    ligandoLegendas ??= tentarLigarLegendas()
+      .catch((e) => {
+        console.warn(LOG, 'ligar legendas', e);
+        return legendasLigadas();
+      })
+      .finally(() => (ligandoLegendas = null));
+    return ligandoLegendas;
+  }
+
+  async function tentarLigarLegendas() {
+    if (legendasLigadas()) return true;
+    const direto = botaoDeLegendas();
+    if (direto && !soAbreMenu(direto)) {
+      direto.click();
+      if (await esperarPor(legendasLigadas, 2000)) return true;
+    }
+    apertarTeclaC();
+    if (await esperarPor(legendasLigadas, 2000)) return true;
+    const menu = botaoDeLegendas();
+    if (menu && soAbreMenu(menu)) return ligarPeloMenu(menu);
+    const mais = menu ? null : botaoMaisOpcoes(); // em janela pequena o botão pode ir para lá
+    return mais ? ligarPeloMenu(mais) : legendasLigadas();
   }
 
   /*
@@ -182,6 +256,7 @@
       ultimoQuem: '',
       tentativasDeLegenda: 0,
       ultimaTentativaDeLegenda: 0,
+      legendasJaLigaram: false,
       totalSalvo: 0,
     };
   }
@@ -311,13 +386,41 @@
     }
   }
 
-  function ligarLegendasSePreciso(agoraMesmo) {
-    if (legendasLigadas()) return;
+  // Durante a gravação: insiste até ligar. Se já tinham ligado e alguém desligou, religa só mais 2 vezes.
+  function ligarLegendasSePreciso() {
+    if (legendasLigadas()) {
+      if (!g.legendasJaLigaram) {
+        g.legendasJaLigaram = true;
+        g.tentativasDeLegenda = 0;
+      }
+      return;
+    }
     const t = Date.now();
-    if (!agoraMesmo && (t - g.ultimaTentativaDeLegenda < 15000 || g.tentativasDeLegenda >= 3)) return;
+    if (ligandoLegendas || !estaNaChamada() || t - g.ultimaTentativaDeLegenda < 12000) return;
+    if (g.tentativasDeLegenda >= (g.legendasJaLigaram ? 2 : 8)) return;
     g.ultimaTentativaDeLegenda = t;
     g.tentativasDeLegenda++;
     ligarLegendas();
+  }
+
+  // Ao começar a gravar: liga e só então diz o que aconteceu de verdade.
+  async function ligarLegendasAoComecar(gravacao, temMicrofone) {
+    esconderBalao(); // o de "clique em Compartilhar" já cumpriu o papel
+    gravacao.ultimaTentativaDeLegenda = Date.now();
+    gravacao.tentativasDeLegenda++;
+    const ligou = await ligarLegendas();
+    if (g !== gravacao || g.estado !== 'gravando') return;
+    // O aviso no chat fica no balão (o painel só tem o essencial); nos Ajustes dá para deixar automático.
+    const avisar = config.avisarNoChat ? null : { texto: 'Avisar no chat', acao: () => avisarNoChatComRetorno() };
+    if (!temMicrofone) {
+      balao('erro', 'Gravando, mas sem o seu microfone: a sua voz pode não entrar no arquivo (a transcrição continua).', 0, avisar);
+    } else if (ligou) {
+      balao('sucesso', 'Gravando. As legendas do Meet foram ligadas: é delas que sai a transcrição.', 10000, avisar);
+    } else {
+      balao('erro', 'Gravando, mas as legendas do Meet não ligaram. Vou continuar tentando; se puder, aperte a tecla C na reunião.', 0, avisar);
+    }
+    // depois das legendas: com o chat aberto, o Meet recebe a tecla C como texto
+    if (config.avisarNoChat) setTimeout(() => avisarNoChatComRetorno(), 800);
   }
 
   function situacaoDasLegendas() {
@@ -587,17 +690,7 @@
       }
       g.estado = 'gravando';
       g.timers.push(setInterval(tique, 700), setInterval(enviarFalas, 2500));
-      ligarLegendasSePreciso(true);
-      // O aviso no chat fica no balão (o painel só tem o essencial); nos Ajustes dá para deixar automático.
-      balao(
-        mic ? 'sucesso' : 'erro',
-        mic
-          ? 'Gravando. As legendas do Meet foram ligadas: é delas que sai a transcrição.'
-          : 'Gravando, mas sem o seu microfone: a sua voz pode não entrar no arquivo (a transcrição continua).',
-        mic ? 10000 : 0,
-        config.avisarNoChat ? null : { texto: 'Avisar no chat', acao: () => avisarNoChatComRetorno() },
-      );
-      if (config.avisarNoChat) setTimeout(() => avisarNoChatComRetorno(), 1500);
+      ligarLegendasAoComecar(g, Boolean(mic));
     } catch (e) {
       console.error(LOG, e);
       soltarVersaoLeve();
@@ -624,7 +717,7 @@
     } catch (e) {
       console.warn(LOG, 'legendas', e);
     }
-    ligarLegendasSePreciso(false);
+    ligarLegendasSePreciso();
     informarLegendas();
     render();
   }
@@ -908,7 +1001,7 @@
     .legendas { color: #9aa0a6; font-weight: 500; }
     .legendas.so-icone { width: 32px; padding: 0; justify-content: center; }
     .legendas[data-situacao="ok"] { color: #81c995; }
-    .legendas[data-situacao="desligadas"], .legendas[data-situacao="sem-leitura"] { color: #fdd663; background: rgba(253,214,99,.1); }
+    .legendas[data-situacao="desligadas"], .legendas[data-situacao="sem-botao"], .legendas[data-situacao="sem-leitura"] { color: #fdd663; background: rgba(253,214,99,.1); }
     .legendas:hover, .abrir-salva:hover { background: rgba(255,255,255,.08); }
     .parar { background: rgba(242,139,130,.16); color: #f6aea9; font-weight: 600; padding: 0 12px 0 9px; }
     .parar:hover { background: rgba(242,139,130,.28); }
@@ -989,11 +1082,12 @@
     ui = null;
   }
 
-  function aoClicarLegendas() {
+  async function aoClicarLegendas() {
     const s = situacaoDasLegendas();
-    if (s === 'desligadas') {
+    if (!legendasLigadas()) {
       g.tentativasDeLegenda = 0;
-      if (!ligarLegendas()) balao('erro', 'Não achei o botão de legendas. Ligue no Meet (ícone “CC” ou tecla C).', 8000);
+      g.ultimaTentativaDeLegenda = Date.now();
+      if (!(await ligarLegendas())) balao('erro', 'Não consegui ligar as legendas. No Meet, clique em “Legendas e tradução” › “Ativar legendas” ou aperte a tecla C.', 10000);
     } else if (s === 'sem-leitura') {
       copiarDiagnostico();
     } else {
@@ -1035,9 +1129,10 @@
     ok: (n) => `Transcrevendo · ${n} ${n === 1 ? 'fala' : 'falas'}`,
     esperando: () => 'Aguardando falas nas legendas do Meet',
     desligadas: () => 'Legendas desligadas: clique para ligar',
+    'sem-botao': () => 'Legendas desligadas: clique para ligar',
     'sem-leitura': () => 'Não consigo ler as legendas: clique para copiar um diagnóstico e mandar ao suporte',
   };
-  const TEXTOS_LEGENDA = { desligadas: 'Ligar legendas', 'sem-leitura': 'Sem leitura' };
+  const TEXTOS_LEGENDA = { desligadas: 'Ligar legendas', 'sem-botao': 'Ligar legendas', 'sem-leitura': 'Sem leitura' };
 
   function render() {
     if (!ui) return;

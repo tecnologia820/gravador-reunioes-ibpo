@@ -248,6 +248,16 @@ test('a transcrição salva em .txt volta com quem falou e em que minuto', () =>
   );
 });
 
+test('rotuloLigaLegendas aceita só o que liga as legendas', () => {
+  const C = globalThis.GravadorComum;
+  for (const sim of ['Ativar legendas', 'Ativar legendas (c)', 'Ativar legenda instantânea', 'Turn on captions (c)', 'Activar subtítulos']) {
+    assert.equal(C.rotuloLigaLegendas(sim), true, sim);
+  }
+  for (const nao of ['Desativar legendas (c)', 'Desativar legenda instantânea', 'Legendas e tradução', 'Ativar a tradução simultânea', 'Abrir configurações de legenda', 'Turn off captions', '', null]) {
+    assert.equal(C.rotuloLigaLegendas(nao), false, String(nao));
+  }
+});
+
 test('motivoSemTranscricao explica pelo que o gravador viu das legendas', () => {
   const C = globalThis.GravadorComum;
   assert.match(C.motivoSemTranscricao({ legendas: ['sem-botao'] }), /não achou o botão/);
