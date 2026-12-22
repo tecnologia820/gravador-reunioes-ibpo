@@ -1,18 +1,29 @@
 /*
  * Documento invisível: o service worker não consegue criar um endereço
  * blob: para o download, então ele pede aqui. O arquivo é montado com os
- * pedaços do banco e fica na memória só até o download terminar (o service
- * worker fecha este documento quando não há mais download nosso em andamento).
+ * pedaços do banco. O pedido é confirmado na hora e o arquivo pronto volta
+ * numa mensagem à parte, porque em computador lento a montagem pode demorar.
+ * O service worker fecha este documento quando não há mais cópia em andamento.
  */
-import { arquivoDaReuniao } from './lib/db.js';
+import { arquivoDaReuniao, arquivoLeve } from './lib/db.js';
+
+async function montar({ id, parte, mime }) {
+  const aviso = { tipo: 'copia-montada', id, parte };
+  try {
+    const blob = await (parte === 'leve' ? arquivoLeve : arquivoDaReuniao)(id, mime);
+    if (blob) aviso.url = URL.createObjectURL(blob);
+  } catch (e) {
+    aviso.erro = String(e?.message || e);
+  }
+  await chrome.runtime.sendMessage(aviso).catch(() => {});
+}
 
 chrome.runtime.onMessage.addListener((msg, _remetente, responder) => {
   if (msg?.alvo !== 'offscreen') return false;
   if (msg.tipo === 'montar') {
-    arquivoDaReuniao(msg.id, msg.mime)
-      .then((blob) => responder(blob ? { url: URL.createObjectURL(blob), tamanho: blob.size } : { erro: 'Gravação sem arquivo.' }))
-      .catch((e) => responder({ erro: String(e?.message || e) }));
-    return true;
+    responder({ recebido: true });
+    montar(msg);
   }
+  if (msg.tipo === 'soltar') URL.revokeObjectURL(msg.url);
   return false;
 });

@@ -1,12 +1,14 @@
 /*
  * Service worker do Gravador de Reuniões iBPO.
  *  - recebe da aba do Meet os pedaços da gravação e as falas, e guarda no banco local;
- *  - ao terminar, grava a duração no arquivo e salva uma cópia em Downloads/Reuniões iBPO;
+ *  - ao terminar, grava a duração no arquivo e salva as cópias em Downloads/Reuniões iBPO,
+ *    recomeçando sozinho a que parar no meio (desde a 1.0.7);
  *  - fecha gravações que ficaram pela metade (aba ou Chrome fechados no meio);
  *  - depois de 3 dias, deixa só a versão leve do vídeo (desde a 1.0.4);
  *  - confere se há versão nova da extensão.
  */
 import './lib/comum.js';
+import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
 import { blobComDuracao } from './lib/webm.js';
 import { atualizacaoConfigurada, buscarVersaoPublicada, eVersaoNova, versaoInstalada } from './lib/atualizacao.js';
@@ -141,11 +143,11 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
     if (novo) await db.salvarPedacoLeve(id, leves[0].seq, novo);
   }
   const falas = await db.lerFalas(id);
-  const { config } = await chrome.storage.local.get('config').catch(() => ({}));
+  const config = await lerConfig().catch(() => C.CONFIG_PADRAO);
   const pessoas = C.participantes(falas);
-  const pronta = await db.atualizarReuniao(id, (x) => ({
+  const terminada = (x) => ({
     ...x,
-    titulo: tituloFinal(x, titulo, pessoas, config?.seuNome),
+    titulo: tituloFinal(x, titulo, pessoas, config.seuNome),
     status: 'pronta',
     fim: x.inicio + duracao,
     duracaoMs: duracao,
@@ -156,7 +158,12 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
     tamanhoLeve: leves.reduce((s, p) => s + (p.tamanho || p.blob.size || 0), 0),
     semMidia: !pedacos.length && !leves.length,
     soLeve: !pedacos.length && leves.length > 0,
-  }));
+  });
+  // as cópias são marcadas junto: se tudo fechar agora, elas saem na próxima abertura
+  const pronta = await db.atualizarReuniao(id, (x) => {
+    const nova = terminada(x);
+    return { ...nova, copias: copias.copiasAoTerminar(nova, config) };
+  });
   avisarTelas(id);
   return pronta;
 }
@@ -198,7 +205,98 @@ async function deixarSoALeveDasAntigas() {
   return trocadas;
 }
 
-// --------------------------------------------------- cópia em Downloads
+// -------------------------------------------------- cópias em Downloads
+// As regras estão em lib/copias.js. Aqui: um arquivo por vez, com a situação gravada no banco a
+// cada passo, porque o Chrome encerra este service worker quando quer e a pessoa pode fechar o
+// navegador no meio. Tudo recomeça por continuarCopias().
+
+let filaDeCopias = null;
+let copiarDeNovo = false;
+const canceladasAgora = new Set();
+
+function continuarCopias() {
+  if (filaDeCopias) {
+    copiarDeNovo = true;
+    return filaDeCopias;
+  }
+  filaDeCopias = passoDasCopias()
+    .catch((e) => console.warn('[Gravador] cópia no PC', e))
+    .finally(() => {
+      filaDeCopias = null;
+      if (!copiarDeNovo) return;
+      copiarDeNovo = false;
+      continuarCopias();
+    });
+  return filaDeCopias;
+}
+
+async function marcarCopia(id, parte, mudar) {
+  const r = await db.atualizarReuniao(id, (x) => {
+    const c = x.copias?.[parte];
+    return c ? { ...x, copias: { ...x.copias, [parte]: mudar(c) } } : x;
+  });
+  avisarTelas(id);
+  return r;
+}
+
+async function marcarPronta(r, parte, c, item) {
+  const arquivo = String(item?.filename || '').split(/[\\/]/).pop();
+  const nome = arquivo ? `${C.PASTA_NO_PC}/${arquivo}` : c.nome;
+  await db.atualizarReuniao(r.id, (x) => {
+    if (!x.copias?.[parte]) return x;
+    const nova = { ...x, copias: { ...x.copias, [parte]: { estado: 'pronta', nome, downloadId: c.downloadId, em: Date.now() } } };
+    // "Mostrar na pasta" aponta para o vídeo completo; o leve só vale enquanto ele não chega
+    if (parte === 'completo' || (parte === 'leve' && !copias.temCopia(x, 'completo'))) Object.assign(nova, { downloadId: c.downloadId, arquivoNoPc: nome });
+    return nova;
+  });
+  avisarTelas(r.id);
+}
+
+async function marcarParada(id, parte, c, erro) {
+  // tira da lista de downloads do navegador a tentativa que não vingou
+  if (c.downloadId != null) await chrome.downloads.erase({ id: c.downloadId }).catch(() => {});
+  await marcarCopia(id, parte, (x) => copias.depoisDeParar(x, erro));
+}
+
+function falarComOffscreen(msg) {
+  return chrome.runtime.sendMessage({ alvo: 'offscreen', ...msg });
+}
+
+async function passoDasCopias() {
+  // 1. Confere o que estava em andamento (este service worker pode ter dormido no meio).
+  let ocupado = false;
+  for (const r of await db.listarReunioes()) {
+    for (const parte of copias.PARTES) {
+      const c = r.copias?.[parte];
+      if (c?.estado === 'montando') {
+        if (Date.now() - c.em < copias.MONTANDO_NO_MAXIMO_MS && (await chrome.offscreen.hasDocument())) ocupado = true;
+        else await marcarParada(r.id, parte, c, 'montagem interrompida');
+      } else if (c?.estado === 'baixando') {
+        const [item] = await chrome.downloads.search({ id: c.downloadId });
+        if (item?.state === 'in_progress' || canceladasAgora.has(c.downloadId)) {
+          ocupado = true;
+          continue;
+        }
+        if (c.url) falarComOffscreen({ tipo: 'soltar', url: c.url }).catch(() => {});
+        if (item?.state === 'complete') await marcarPronta(r, parte, c, item);
+        else await marcarParada(r.id, parte, c, item?.error);
+      }
+    }
+  }
+  // 2. Começa a próxima.
+  const reunioes = await db.listarReunioes();
+  const proxima = ocupado ? null : copias.proximaCopia(reunioes, { gravando: await gravandoAgora() });
+  if (proxima) await comecarCopia(proxima.id, proxima.parte);
+  // 3. Enquanto faltar alguma, um alarme garante que ela não fica esquecida.
+  if (proxima || reunioes.some(copias.algumaAtiva)) {
+    if (!(await chrome.alarms.get('copias'))) await chrome.alarms.create('copias', { delayInMinutes: 0.5, periodInMinutes: 0.5 });
+  } else {
+    await chrome.alarms.clear('copias');
+  }
+  // 4. O documento invisível só fecha sem nada em andamento: fechado no meio da montagem, o
+  // vídeo nunca chegava a Downloads (era o que acontecia nos computadores lentos até a 1.0.6).
+  if (!ocupado && !proxima && (await chrome.offscreen.hasDocument())) await chrome.offscreen.closeDocument().catch(() => {});
+}
 
 async function garantirOffscreen() {
   if (await chrome.offscreen.hasDocument()) return;
@@ -213,51 +311,130 @@ async function garantirOffscreen() {
   }
 }
 
-function baixar(url, filename) {
-  return chrome.downloads.download({ url, filename, conflictAction: 'uniquify', saveAs: false });
+function nomeDaCopia(r, parte) {
+  const fim = { transcricao: ' - transcrição.txt', leve: ' (versão leve).webm', completo: r.modo === 'audio' ? ' (áudio).webm' : '.webm' };
+  return `${C.PASTA_NO_PC}/${C.nomeDeArquivo(r.titulo, r.inicio)}${fim[parte]}`;
 }
 
-function extensaoDoArquivo(r) {
-  return r.modo === 'audio' ? ' (áudio).webm' : '.webm';
-}
-
-async function salvarNoPc(id) {
-  const cfg = await lerConfig();
-  if (!cfg.salvarNoPc) return;
-  const r = await db.lerReuniao(id);
-  if (!r || r.status !== 'pronta') return;
-  const base = `${C.PASTA_NO_PC}/${C.nomeDeArquivo(r.titulo, r.inicio)}`;
-
-  const falas = await db.lerFalas(id);
-  if (falas.length) {
-    const texto = '\ufeff' + C.transcricaoEmTexto(r, falas);
-    await baixar(`data:text/plain;charset=utf-8,${encodeURIComponent(texto)}`, `${base} - transcrição.txt`);
+async function comecarCopia(id, parte) {
+  const r = await marcarCopia(id, parte, (c) => ({ ...c, estado: 'montando', em: Date.now() }));
+  const c = r?.copias?.[parte];
+  if (!c) return;
+  try {
+    if (parte === 'transcricao') {
+      const texto = '\ufeff' + C.transcricaoEmTexto(r, await db.lerFalas(id));
+      await baixarCopia(r, parte, `data:text/plain;charset=utf-8,${encodeURIComponent(texto)}`);
+    } else {
+      // A resposta só confirma o recebido. O arquivo pronto chega numa mensagem à parte
+      // ("copia-montada"), que acorda este service worker por mais que a montagem demore.
+      await garantirOffscreen();
+      const ok = await falarComOffscreen({ tipo: 'montar', id, parte, mime: parte === 'leve' ? r.mimeLeve : r.mime });
+      if (!ok?.recebido) throw new Error('a montagem não começou');
+    }
+  } catch (e) {
+    await marcarParada(id, parte, c, String(e?.message || e));
+    copiarDeNovo = true;
   }
-  if (!r.semMidia) {
-    await garantirOffscreen();
-    const resposta = await chrome.runtime.sendMessage({ alvo: 'offscreen', tipo: 'montar', id, mime: r.mime });
-    if (!resposta?.url) throw new Error(resposta?.erro || 'não montou o arquivo');
-    const nome = `${base}${extensaoDoArquivo(r)}`;
-    const downloadId = await baixar(resposta.url, nome);
-    await db.atualizarReuniao(id, (x) => ({ ...x, downloadId, arquivoNoPc: nome }));
+}
+
+async function baixarCopia(r, parte, url) {
+  const nome = nomeDaCopia(r, parte);
+  const downloadId = await chrome.downloads.download({ url, filename: nome, conflictAction: 'uniquify', saveAs: false });
+  await marcarCopia(r.id, parte, (c) => ({ ...c, estado: 'baixando', nome, downloadId, ...(url.startsWith('blob:') ? { url } : {}) }));
+  copiarDeNovo = true; // o download pequeno pode ter terminado antes de o banco saber o número dele
+}
+
+async function aoMontarCopia({ id, parte, url, erro }) {
+  const r = await db.lerReuniao(id);
+  const c = r?.copias?.[parte];
+  if (c?.estado !== 'montando') {
+    if (url) falarComOffscreen({ tipo: 'soltar', url }).catch(() => {});
+  } else if (url) {
+    await baixarCopia(r, parte, url).catch((e) => marcarParada(id, parte, c, String(e?.message || e)));
+  } else if (erro) {
+    await marcarParada(id, parte, c, erro);
+  } else {
+    // o vídeo saiu do gravador antes da vez dele: não há mais o que copiar
+    await db.atualizarReuniao(id, (x) => {
+      const { [parte]: _, ...resto } = x.copias || {};
+      return { ...x, copias: resto };
+    });
     avisarTelas(id);
   }
+  await continuarCopias();
 }
 
-// Download terminado: se nenhum outro nosso está em andamento, fecha o offscreen
-// (que segura o arquivo montado na memória).
-chrome.downloads.onChanged.addListener(async (delta) => {
-  if (!delta.state || delta.state.current === 'in_progress') return;
-  if (!(await chrome.offscreen.hasDocument())) return;
-  // "byExtensionId" não é filtro aceito pelo downloads.search (o Chrome recusa a consulta
-  // inteira, de forma síncrona): busca os em andamento e filtra os nossos aqui.
-  let andamento;
-  try {
-    andamento = (await chrome.downloads.search({ state: 'in_progress' })).filter((d) => d.byExtensionId === chrome.runtime.id);
-  } catch {
-    return; // sem saber, não fecha: fechar no meio de um download o interromperia
+/** Põe na fila as cópias da reunião que terminou (finalizar já as marcou). */
+async function salvarNoPc(id) {
+  const config = await lerConfig();
+  await db.atualizarReuniao(id, (r) => (r.status !== 'pronta' || r.copias ? r : { ...r, copias: copias.copiasAoTerminar(r, config) }));
+  await continuarCopias();
+}
+
+/** Botão "Baixar vídeo" ou "Tentar de novo": passa na frente da fila. */
+async function pedirCopia(id, parte) {
+  if (!copias.PARTES.includes(parte)) throw new Error('arquivo desconhecido');
+  const r = await db.atualizarReuniao(id, (x) => {
+    if (!copias.temFonte(x, parte) || ['montando', 'baixando'].includes(x.copias?.[parte]?.estado)) return x;
+    return { ...x, copias: { ...x.copias, [parte]: copias.copiaNova({ pedida: true }) } };
+  });
+  if (!r || !copias.temFonte(r, parte)) throw new Error('não há arquivo guardado para esta reunião');
+  avisarTelas(id);
+  await continuarCopias();
+}
+
+async function cancelarCopia(id, parte) {
+  const c = (await db.lerReuniao(id))?.copias?.[parte];
+  if (!['pendente', 'montando', 'baixando'].includes(c?.estado)) return;
+  await marcarCopia(id, parte, () => ({ estado: 'cancelada', tentativas: 0 }));
+  if (c.downloadId != null) await chrome.downloads.cancel(c.downloadId).catch(() => {});
+  if (c.url) falarComOffscreen({ tipo: 'soltar', url: c.url }).catch(() => {});
+  await continuarCopias();
+}
+
+// Ao abrir o navegador: o vídeo completo espera um minuto, para não pesar na abertura. E as
+// reuniões dos últimos dias que perderam a cópia nas versões até a 1.0.6 entram na fila.
+async function retomarCopias() {
+  const config = await lerConfig();
+  const agora = Date.now();
+  for (const r of await db.listarReunioes()) {
+    if (copias.copiaAtiva(r, 'completo')) {
+      await marcarCopia(r.id, 'completo', (c) => (c.pedida ? c : { ...c, naoAntesDe: agora + copias.ESPERA_AO_ABRIR_MS }));
+      continue;
+    }
+    const recente = agora - (r.fim || r.inicio) < C.DIAS_COM_VIDEO_COMPLETO * 86_400_000;
+    if (r.copias || r.status !== 'pronta' || r.semMidia || r.importadaEm || !recente || !config.salvarNoPc) continue;
+    if (r.arquivoNoPc) {
+      const [item] = await chrome.downloads.search({ id: r.downloadId ?? -1 });
+      if (item?.state !== 'interrupted') continue;
+    }
+    // a transcrição não entra: ela já ia para Downloads antes do vídeo
+    const novas = copias.copiasAoTerminar({ ...r, totalFalas: 0 }, config);
+    // a pessoa pode ter pedido uma cópia enquanto isto conferia: o pedido dela vale
+    await db.atualizarReuniao(r.id, (x) => (x.copias ? x : { ...x, copias: novas, arquivoNoPc: undefined, downloadId: undefined }));
   }
-  if (!andamento.length) chrome.offscreen.closeDocument().catch(() => {});
+  await continuarCopias();
+}
+
+chrome.downloads.onChanged.addListener((delta) => {
+  if (!delta.state || delta.state.current === 'in_progress') return;
+  // Fechar o navegador também aparece como "cancelado pela pessoa". A diferença: se daqui a 3
+  // segundos o navegador ainda está aberto, foi a pessoa que cancelou, e a cópia não insiste.
+  if (delta.error?.current === 'USER_CANCELED') {
+    canceladasAgora.add(delta.id);
+    setTimeout(async () => {
+      for (const r of await db.listarReunioes()) {
+        for (const parte of copias.PARTES) {
+          const c = r.copias?.[parte];
+          if (c?.estado === 'baixando' && c.downloadId === delta.id) await marcarCopia(r.id, parte, () => ({ estado: 'cancelada', tentativas: 0 }));
+        }
+      }
+      canceladasAgora.delete(delta.id);
+      continuarCopias();
+    }, 3000);
+    return;
+  }
+  continuarCopias();
 });
 
 // ----------------------------------------------------- conexão com o Meet
@@ -341,6 +518,22 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
       .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
     return true;
   }
+  if (msg.tipo === 'baixar-no-pc' && msg.id) {
+    pedirCopia(msg.id, msg.parte)
+      .then(() => responder({ ok: true }))
+      .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
+    return true;
+  }
+  if (msg.tipo === 'cancelar-copia' && msg.id) {
+    cancelarCopia(msg.id, msg.parte)
+      .then(() => responder({ ok: true }))
+      .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
+    return true;
+  }
+  if (msg.tipo === 'copia-montada' && msg.id) {
+    aoMontarCopia(msg).catch((e) => console.warn('[Gravador] cópia no PC', e));
+    return false;
+  }
   if (msg.tipo === 'arrumar-espaco') {
     deixarSoALeveDasAntigas()
       .then((n) => responder({ ok: true, trocadas: n }))
@@ -398,6 +591,7 @@ async function conferirResultadoDaAtualizacao() {
 
 chrome.alarms.onAlarm.addListener((alarme) => {
   if (alarme.name === 'procurar-atualizacao') procurarAtualizacao({ abrirTela: true }).catch((e) => console.warn('[Gravador] atualização', e));
+  if (alarme.name === 'copias') continuarCopias();
   if (alarme.name === 'arrumar-espaco') deixarSoALeveDasAntigas().catch((e) => console.warn('[Gravador] versão leve', e));
 });
 
@@ -406,6 +600,7 @@ async function aoIniciar() {
   await chrome.alarms.create('arrumar-espaco', { delayInMinutes: 2, periodInMinutes: 180 });
   await conferirResultadoDaAtualizacao().catch(() => {});
   await fecharGravacoesSoltas().catch((e) => console.warn('[Gravador] gravações soltas', e));
+  await retomarCopias().catch((e) => console.warn('[Gravador] cópias', e));
 }
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {

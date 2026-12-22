@@ -1,0 +1,1487 @@
+/*
+ * Tela "Minhas reuniões": lista as gravações deste computador, toca o vídeo
+ * ou o áudio, mostra a transcrição sincronizada e exporta.
+ * Tudo é lido do banco local da extensão (lib/db.js). Nada sai do computador, a não ser
+ * que a pessoa clique em "Transcrever pelo áudio" (lib/transcricao-audio.js, com a chave dela).
+ */
+import './lib/comum.js';
+import * as copias from './lib/copias.js';
+import * as db from './lib/db.js';
+import { atualizacaoConfigurada } from './lib/atualizacao.js';
+import { converterParaLeve, conferirArquivo, pedacosDoArquivo, pedacosDosBlobs } from './lib/versao-leve.js';
+import { conferirChave, custoEstimado, separarAudio, transcreverPeloAudio } from './lib/transcricao-audio.js';
+
+const C = globalThis.GravadorComum;
+const $ = (seletor) => document.querySelector(seletor);
+const params = new URLSearchParams(location.search);
+
+const estado = {
+  reunioes: [],
+  id: null,
+  falas: [],
+  busca: '',
+  filtros: { periodo: '', de: '', ate: '', pessoa: '' },
+  buscaNaReuniao: '',
+  textos: null, // Map reuniaoId → texto das falas, para a busca geral
+  urlMidia: null,
+  midia: null,
+  midiaDe: null,
+  ui: null,
+  itensDeFala: [],
+  ultimaRolagemManual: 0,
+  config: { ...C.CONFIG_PADRAO },
+};
+
+// ------------------------------------------------------------ ícones
+
+const SVG = 'http://www.w3.org/2000/svg';
+const ICONES = {
+  video: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z',
+  mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z',
+  data: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14zM5 8V6h14v2z',
+  relogio: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
+  disco: 'M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 12H4V8h16z',
+  pessoas: 'M16 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm-8 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05A4.22 4.22 0 0 1 17 16.5V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z',
+  copiar: 'M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11z',
+  ia: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25z',
+  baixar: 'M19 9h-4V3H9v6H5l7 7zM5 18v2h14v-2z',
+  pasta: 'M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3z',
+  mais: 'M12 8a2 2 0 1 0-2-2 2 2 0 0 0 2 2zm0 2a2 2 0 1 0 2 2 2 2 0 0 0-2-2zm0 6a2 2 0 1 0 2 2 2 2 0 0 0-2-2z',
+  alerta: 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z',
+  certo: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
+  dica: 'M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z',
+  importar: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
+};
+
+function icone(nome) {
+  const s = document.createElementNS(SVG, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(SVG, 'path');
+  p.setAttribute('d', ICONES[nome]);
+  s.appendChild(p);
+  return s;
+}
+
+function el(tag, props = {}, ...filhos) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === false || v == null) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'texto') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const f of filhos.flat()) if (f != null && f !== false) e.append(f);
+  return e;
+}
+
+// ----------------------------------------------------- avisos e diálogos
+
+let timerDoAviso = null;
+function aviso(texto, ms = 4000) {
+  const a = $('#aviso');
+  a.textContent = texto;
+  a.hidden = false;
+  clearTimeout(timerDoAviso);
+  timerDoAviso = setTimeout(() => (a.hidden = true), ms);
+}
+
+function confirmar(titulo, texto, rotuloSim, { perigo = true } = {}) {
+  const d = $('#confirmar');
+  $('#confirmar-titulo').textContent = titulo;
+  $('#confirmar-texto').textContent = texto;
+  $('#confirmar-sim').textContent = rotuloSim;
+  $('#confirmar-sim').className = `botao ${perigo ? 'botao-perigo' : 'botao-primario'}`;
+  d.returnValue = '';
+  d.showModal();
+  return new Promise((ok) => d.addEventListener('close', () => ok(d.returnValue === 'sim'), { once: true }));
+}
+
+async function copiar(texto, mensagem) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    aviso(mensagem);
+  } catch {
+    aviso('Não consegui copiar. Tente de novo com a janela em foco.');
+  }
+}
+
+// --------------------------------------------------------- reuniões
+
+// Reuniões sem nome do evento aparecem com o nome de quem estava (ou a hora), não com o código da sala.
+async function lerReunioes() {
+  const reunioes = await db.listarReunioes();
+  return reunioes.map((r) => ({ ...r, titulo: C.tituloParaMostrar(r, estado.config.seuNome) }));
+}
+
+// ------------------------------------------------------------ busca
+
+// Minúsculas e sem acento, com o MESMO tamanho do texto original
+// (para marcar o trecho certo).
+function paraBusca(texto) {
+  let out = '';
+  for (const ch of String(texto || '')) {
+    let n = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (n.length !== ch.length) n = ch.toLowerCase().length === ch.length ? ch.toLowerCase() : ch;
+    out += n;
+  }
+  return out;
+}
+
+function termos(busca) {
+  return paraBusca(busca).split(/\s+/).filter(Boolean);
+}
+
+function marcar(texto, busca) {
+  const frag = document.createDocumentFragment();
+  const t = String(texto || '');
+  const norm = paraBusca(t);
+  const faixas = [];
+  for (const termo of termos(busca)) {
+    let i = norm.indexOf(termo);
+    while (i >= 0) {
+      faixas.push([i, i + termo.length]);
+      i = norm.indexOf(termo, i + termo.length);
+    }
+  }
+  faixas.sort((a, b) => a[0] - b[0]);
+  let pos = 0;
+  for (const [ini, fim] of faixas) {
+    if (ini < pos) continue;
+    frag.append(t.slice(pos, ini), el('mark', { texto: t.slice(ini, fim) }));
+    pos = fim;
+  }
+  frag.append(t.slice(pos));
+  return frag;
+}
+
+async function garantirTextos() {
+  if (estado.textos) return;
+  const m = new Map();
+  for (const f of await db.lerTodasAsFalas()) {
+    m.set(f.reuniaoId, `${m.get(f.reuniaoId) || ''} ${f.quem}: ${f.texto}`);
+  }
+  estado.textos = m;
+}
+
+function textoDaBusca(r) {
+  return [r.titulo, (r.participantes || []).join(' '), estado.textos?.get(r.id) || ''].join(' ');
+}
+
+function trechoDaBusca(r) {
+  const texto = estado.textos?.get(r.id) || '';
+  const [primeiro] = termos(estado.busca);
+  if (!texto || !primeiro) return '';
+  const i = paraBusca(texto).indexOf(primeiro);
+  if (i < 0) return '';
+  const ini = Math.max(0, i - 50);
+  return `${ini ? '…' : ''}${texto.slice(ini, i + 110).trim()}…`;
+}
+
+// ------------------------------------------------------------ lista
+
+function nomeDoGrupo(ms) {
+  const d = new Date(ms);
+  const hoje = new Date();
+  const dia = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((dia(hoje) - dia(d)) / 86400000);
+  if (diff === 0) return 'Hoje';
+  if (diff === 1) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== hoje.getFullYear() ? { year: 'numeric' } : {}) });
+}
+
+const INCOMPLETA = new Set(['aba-fechada', 'interrompida', 'erro']);
+
+function itemDaLista(r) {
+  let chip = null;
+  if (r.status === 'gravando') chip = el('span', { class: 'chip chip-gravando', texto: 'Gravando' });
+  else if (INCOMPLETA.has(r.motivoDoFim)) chip = el('span', { class: 'chip chip-alerta', texto: 'Incompleta' });
+  const partes = [new Date(r.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })];
+  if (r.status === 'pronta' && r.duracaoMs) partes.push(C.formatarDuracao(r.duracaoMs));
+  const n = (r.participantes || []).length;
+  if (n) partes.push(`${n} ${n === 1 ? 'pessoa' : 'pessoas'}`);
+  const item = el(
+    'button',
+    { class: 'item', 'aria-current': String(r.id === estado.id), onclick: () => selecionar(r.id) },
+    el('div', { class: 'item-topo' }, el('span', { class: 'item-titulo', texto: r.titulo, title: r.titulo }), chip),
+    el('div', { class: 'item-meta' }, icone(r.modo === 'audio' ? 'mic' : 'video'), partes.join(' · ')),
+  );
+  if (estado.busca) {
+    const trecho = trechoDaBusca(r);
+    if (trecho) item.append(el('div', { class: 'item-trecho' }, marcar(trecho, estado.busca)));
+  }
+  return item;
+}
+
+// ----------------------------------------------------------- filtros
+
+function filtrosAtivos() {
+  const f = estado.filtros;
+  return Boolean(f.pessoa || (f.periodo && (f.periodo !== 'datas' || f.de || f.ate)));
+}
+
+function preencherPessoas() {
+  const select = $('#filtro-pessoa');
+  const pessoas = C.pessoasDasReunioes(estado.reunioes, estado.config.seuNome);
+  const escolhida = estado.filtros.pessoa;
+  if (escolhida && !pessoas.includes(escolhida)) pessoas.unshift(escolhida);
+  const atuais = [...select.options].slice(1).map((o) => o.value);
+  if (atuais.join('\n') !== pessoas.join('\n')) {
+    select.replaceChildren(el('option', { value: '', texto: 'Todas as pessoas' }), ...pessoas.map((p) => el('option', { value: p, texto: p })));
+  }
+  select.value = escolhida;
+  select.disabled = !pessoas.length;
+  select.title = pessoas.length ? 'Só as reuniões com esta pessoa' : 'As pessoas aparecem aqui quando a transcrição traz os nomes';
+}
+
+function mostrarFiltros(total, achadas) {
+  const f = estado.filtros;
+  $('#filtro-periodo').classList.toggle('ativo', Boolean(f.periodo));
+  $('#filtro-pessoa').classList.toggle('ativo', Boolean(f.pessoa));
+  $('#filtro-datas').hidden = f.periodo !== 'datas';
+  const algo = filtrosAtivos() || Boolean(estado.busca);
+  $('#filtros-resumo').hidden = !algo || !total;
+  $('#filtros-contagem').textContent = `${achadas} de ${total} ${total === 1 ? 'reunião' : 'reuniões'}`;
+  $('#limpar-filtros').hidden = !filtrosAtivos();
+}
+
+function limparFiltros() {
+  estado.filtros = { periodo: '', de: '', ate: '', pessoa: '' };
+  $('#filtro-periodo').value = '';
+  $('#filtro-de').value = '';
+  $('#filtro-ate').value = '';
+  renderLista();
+}
+
+function renderLista() {
+  const lista = $('#lista');
+  lista.replaceChildren();
+  preencherPessoas();
+  if (!estado.reunioes.length) {
+    mostrarFiltros(0, 0);
+    lista.append(
+      el('div', { class: 'lista-vazia', texto: 'Nenhuma reunião gravada ainda.' }),
+      el(
+        'div',
+        { class: 'lista-vazia-importar' },
+        el('span', { texto: 'Reinstalou o gravador? As reuniões salvas em Downloads › Reuniões iBPO voltam para cá.' }),
+        el('button', { class: 'botao', type: 'button', onclick: () => importar() }, icone('importar'), 'Importar reuniões'),
+      ),
+    );
+    return;
+  }
+  const noPeriodo = C.filtrarReunioes(estado.reunioes, estado.filtros);
+  const filtradas = estado.busca ? noPeriodo.filter((r) => C.casaBusca(textoDaBusca(r), estado.busca)) : noPeriodo;
+  mostrarFiltros(estado.reunioes.length, filtradas.length);
+  if (!filtradas.length) {
+    const texto = estado.busca ? `Nada encontrado para “${estado.busca}”${filtrosAtivos() ? ' com esses filtros' : ''}.` : 'Nenhuma reunião com esses filtros.';
+    lista.append(el('div', { class: 'lista-vazia', texto }));
+    if (filtrosAtivos()) lista.append(el('button', { class: 'botao lista-limpar', type: 'button', onclick: limparFiltros }, 'Limpar filtros'));
+    return;
+  }
+  let grupo = '';
+  for (const r of filtradas) {
+    const g = nomeDoGrupo(r.inicio);
+    if (g !== grupo) {
+      lista.append(el('div', { class: 'grupo', texto: g }));
+      grupo = g;
+    }
+    lista.append(itemDaLista(r));
+  }
+}
+
+// ---------------------------------------------------------- detalhe
+
+function liberarMidia() {
+  if (estado.midia) estado.midia.pause();
+  if (estado.urlMidia) URL.revokeObjectURL(estado.urlMidia);
+  estado.urlMidia = null;
+  estado.midia = null;
+  estado.midiaDe = null;
+}
+
+function renderBoasVindas() {
+  liberarMidia();
+  estado.ui = null;
+  $('#detalhe').replaceChildren(
+    el(
+      'div',
+      { class: 'det-esquerda' },
+      el(
+        'div',
+        { class: 'boas-vindas' },
+        el('h2', { texto: 'Grave e transcreva suas reuniões do Meet' }),
+        el('p', { texto: 'Tudo fica salvo neste computador: o vídeo, a transcrição e uma cópia em Downloads › Reuniões iBPO.' }),
+        el(
+          'ol',
+          { class: 'passos' },
+          el('li', {}, el('div', {}, el('strong', { texto: 'Entre numa reunião do Google Meet' }), el('span', { texto: 'Quando você estiver na chamada, o botão da iBPO aparece no canto de baixo, à esquerda (dá para arrastar).' }))),
+          el(
+            'li',
+            {},
+            el(
+              'div',
+              {},
+              el('strong', {}, 'Clique em ', el('span', { class: 'botao-gravar-exemplo', texto: 'Gravar' })),
+              el('span', { texto: 'O Chrome pergunta se pode compartilhar esta guia: deixe ligado “Compartilhar áudio da guia” e clique em Compartilhar. As legendas do Meet são ligadas sozinhas, porque a transcrição sai delas.' }),
+            ),
+          ),
+          el('li', {}, el('div', {}, el('strong', { texto: 'Saia da reunião quando terminar' }), el('span', { texto: 'A gravação para sozinha e aparece aqui, com a transcrição, quem falou e em que minuto.' }))),
+        ),
+        el(
+          'div',
+          { class: 'dica' },
+          icone('dica'),
+          el('span', { texto: 'Avise os participantes que a reunião está sendo gravada. Ao começar a gravar, o balão do gravador tem o botão “Avisar no chat”, que escreve esse aviso no Meet para você (dá para deixar automático nos Ajustes).' }),
+        ),
+      ),
+    ),
+  );
+}
+
+function montarDetalhe(r) {
+  const ui = {};
+  ui.titulo = el('input', { class: 'det-titulo', value: r.titulo, 'aria-label': 'Título da reunião', maxlength: 120 });
+  ui.titulo.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') ui.titulo.blur();
+    if (e.key === 'Escape') {
+      ui.titulo.value = atual()?.titulo || '';
+      ui.titulo.blur();
+    }
+  });
+  ui.titulo.addEventListener('change', () => renomear(ui.titulo.value));
+  ui.meta = el('div', { class: 'det-meta' });
+  ui.pessoas = el('div', { class: 'pessoas' });
+  ui.faixas = el('div');
+  ui.midia = el('div', { class: 'midia' });
+  ui.acoes = el('div', { class: 'acoes' });
+  ui.arquivo = el('div');
+  ui.contagem = el('span');
+  ui.buscaNaReuniao = el('input', { type: 'search', placeholder: 'Buscar nesta reunião', 'aria-label': 'Buscar nesta reunião' });
+  ui.buscaNaReuniao.addEventListener('input', () => {
+    estado.buscaNaReuniao = ui.buscaNaReuniao.value.trim();
+    renderFalas();
+  });
+  ui.seguir = el('input', { type: 'checkbox', checked: true });
+  ui.falas = el('ol', { class: 'falas' });
+  for (const ev of ['wheel', 'touchmove', 'keydown']) ui.falas.addEventListener(ev, () => (estado.ultimaRolagemManual = Date.now()), { passive: true });
+
+  $('#detalhe').replaceChildren(
+    el('header', { class: 'det-cabecalho' }, ui.titulo, ui.meta, ui.pessoas),
+    el(
+      'div',
+      { class: 'det-corpo' },
+      el('div', { class: 'det-esquerda' }, ui.faixas, ui.midia, ui.acoes, ui.arquivo),
+      el(
+        'section',
+        { class: 'transcricao', 'aria-label': 'Transcrição' },
+        el(
+          'div',
+          { class: 'transcricao-topo' },
+          el('h2', { class: 'transcricao-titulo' }, 'Transcrição', ui.contagem),
+          el('div', { class: 'transcricao-ferramentas' }, ui.buscaNaReuniao, el('label', { class: 'seguir', title: 'Rolar a transcrição junto com o vídeo' }, ui.seguir, 'Acompanhar')),
+        ),
+        ui.falas,
+      ),
+    ),
+  );
+  estado.ui = ui;
+}
+
+const atual = () => estado.reunioes.find((x) => x.id === estado.id) || null;
+
+function preencherCabecalho(r) {
+  const ui = estado.ui;
+  if (document.activeElement !== ui.titulo) ui.titulo.value = r.titulo;
+  const meta = [el('span', {}, icone('data'), C.formatarData(r.inicio))];
+  if (r.status === 'gravando') meta.push(el('span', { class: 'chip chip-gravando', texto: 'Gravando agora' }));
+  else meta.push(el('span', {}, icone('relogio'), C.formatarDuracao(r.duracaoMs)));
+  const guardado = C.tamanhoGuardado(r);
+  if (guardado) meta.push(el('span', { title: 'Espaço que esta reunião ocupa na extensão' }, icone('disco'), C.formatarTamanho(guardado)));
+  if (r.soLeve) {
+    meta.push(
+      el(
+        'span',
+        { class: 'chip chip-leve', title: `Depois de ${C.DIAS_COM_VIDEO_COMPLETO} dias fica aqui só a versão leve (540p, 3 quadros por segundo). A cópia em Downloads não muda.` },
+        icone('video'),
+        'Versão leve',
+      ),
+    );
+  } else {
+    meta.push(el('span', {}, icone(r.modo === 'audio' ? 'mic' : 'video'), r.modo === 'audio' ? 'Só áudio' : 'Vídeo e áudio'));
+  }
+  ui.meta.replaceChildren(...meta);
+  ui.pessoas.replaceChildren(
+    ...(r.participantes || []).map((p) => el('span', { class: `pessoa cor-${C.corDaPessoa(p)}` }, el('span', { class: 'avatar', texto: C.iniciais(p) }), p)),
+  );
+}
+
+function preencherFaixas(r) {
+  const faixas = [];
+  if (r.motivoDoFim === 'aba-fechada' || r.motivoDoFim === 'interrompida') {
+    faixas.push('A aba do Meet (ou o Chrome) foi fechada antes de parar a gravação: ela vai até onde chegou.');
+  }
+  if (r.motivoDoFim === 'erro') faixas.push('A gravação parou por um erro do navegador: ela vai até onde chegou.');
+  if ((r.avisos || []).includes('sem-microfone')) faixas.push(`Gravada sem o seu microfone: a sua voz pode não estar no arquivo${r.transcricaoDe === 'audio' ? ', nem na transcrição pelo áudio' : ' (a transcrição das legendas tem todo mundo)'}.`);
+  estado.ui.faixas.replaceChildren(...faixas.map((t) => el('div', { class: 'faixa' }, icone('alerta'), el('span', { texto: t }))));
+}
+
+function onda() {
+  const caixa = el('div', { class: 'onda', 'aria-hidden': 'true' });
+  for (let i = 0; i < 48; i++) {
+    const h = 8 + Math.round(Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)) * 38);
+    const barra = el('i');
+    barra.style.height = `${h}px`;
+    caixa.append(barra);
+  }
+  return caixa;
+}
+
+function avisoDeMidia(titulo, texto) {
+  return el('div', { class: 'midia-aviso' }, el('strong', { texto: titulo }), texto);
+}
+
+async function carregarMidia(r) {
+  liberarMidia();
+  const caixa = estado.ui.midia;
+  caixa.className = 'midia';
+  if (r.status === 'gravando') {
+    caixa.replaceChildren(avisoDeMidia('Gravando agora', 'O vídeo aparece aqui quando a reunião terminar. A transcrição ao lado já vai sendo preenchida.'));
+    return;
+  }
+  if (r.semMidia) {
+    caixa.replaceChildren(
+      avisoDeMidia(
+        'Sem vídeo nesta tela',
+        r.arquivoNoPc ? 'O arquivo foi tirado daqui para liberar espaço; a cópia está em Downloads › Reuniões iBPO.' : 'Esta reunião ficou só com a transcrição.',
+      ),
+    );
+    return;
+  }
+  caixa.replaceChildren(avisoDeMidia('Carregando…', ''));
+  const blob = await arquivoParaTocar(r);
+  if (estado.id !== r.id || !estado.ui) return;
+  estado.midiaSoLeve = Boolean(r.soLeve);
+  if (!blob) {
+    caixa.replaceChildren(avisoDeMidia('Arquivo não encontrado', 'A gravação não chegou a guardar nenhum trecho.'));
+    return;
+  }
+  estado.urlMidia = URL.createObjectURL(blob);
+  const soAudio = r.modo === 'audio' || /^audio\//.test(r.mime || '');
+  const m = el(soAudio ? 'audio' : 'video', { controls: true, preload: 'metadata', src: estado.urlMidia });
+  if (soAudio) {
+    caixa.classList.add('so-audio');
+    caixa.replaceChildren(onda(), m);
+  } else {
+    caixa.replaceChildren(m);
+  }
+  // Arquivos antigos sem duração no cabeçalho: força o navegador a calcular.
+  m.addEventListener('loadedmetadata', () => {
+    if (Number.isFinite(m.duration)) return;
+    const volta = () => {
+      m.removeEventListener('durationchange', volta);
+      m.currentTime = 0;
+    };
+    m.addEventListener('durationchange', volta);
+    m.currentTime = 1e101;
+  });
+  m.addEventListener('timeupdate', destacarFalaAtual);
+  estado.midia = m;
+  estado.midiaDe = r.id;
+  renderFalas();
+}
+
+function botao(nomeIcone, texto, acao, desabilitado = false) {
+  return el('button', { class: 'botao', type: 'button', onclick: acao, disabled: desabilitado }, icone(nomeIcone), texto);
+}
+
+function preencherAcoes(r) {
+  const ui = estado.ui;
+  const temFalas = estado.falas.length > 0;
+  const pronta = r.status === 'pronta';
+  const acoes = [
+    botao('copiar', 'Copiar transcrição', () => copiar(C.transcricaoEmTexto(r, estado.falas), 'Transcrição copiada.'), !temFalas),
+    botao('ia', 'Copiar para resumir na I.A.', () => copiar(C.pedidoDeResumo(r, estado.falas), 'Copiado com o pedido de resumo. Cole no ChatGPT, Claude ou Gemini.'), !temFalas),
+    botao('baixar', 'Baixar transcrição', () => baixarTranscricao(r), !temFalas),
+  ];
+  const videos = pronta ? ['leve', 'completo'].filter((parte) => copias.temFonte(r, parte)) : [];
+  for (const parte of videos) {
+    const nome = r.modo === 'audio' ? 'áudio' : 'vídeo';
+    const qual = videos.length > 1 ? ` ${parte}` : '';
+    const tamanho = C.formatarTamanho(parte === 'leve' ? r.tamanhoLeve : r.tamanho);
+    acoes.push(botao('baixar', `Baixar ${nome}${qual} (${tamanho})`, () => baixarVideo(r, parte), copias.copiaAtiva(r, parte)));
+  }
+  if (downloadPronto(r) != null) acoes.push(botao('pasta', 'Mostrar na pasta', () => mostrarNaPasta(r)));
+  if (pronta) acoes.push(menuMais(r));
+  ui.acoes.replaceChildren(...acoes);
+  preencherCopias(r);
+}
+
+function menuMais(r) {
+  const detalhes = el('details', { class: 'mais' });
+  const fechar = () => (detalhes.open = false);
+  const itens = [];
+  if (podeTranscrever(r)) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), transcrever(r)) },
+        r.transcricaoDe === 'audio' ? 'Transcrever pelo áudio de novo' : 'Transcrever pelo áudio',
+        el('small', { texto: 'Ouve a gravação com o Gemini, sem depender das legendas do Meet. Usa a chave dos Ajustes.' }),
+      ),
+    );
+  }
+  if (r.transcricaoDe === 'audio' && r.temFalasDasLegendas) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), voltarParaAsLegendas(r)) },
+        'Voltar para a transcrição das legendas',
+        el('small', { texto: 'Traz de volta o que foi lido das legendas do Meet. A do áudio sai.' }),
+      ),
+    );
+  }
+  if (C.precisaDaLeve(r)) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), gerarLeve([r.id])) },
+        'Gerar versão leve',
+        el('small', {
+          texto: `Gravada antes da versão leve: cria aqui no computador a cópia em 540p (cerca de 20 vezes menor). ${C.DIAS_COM_VIDEO_COMPLETO} dias depois da reunião, fica só ela.`,
+        }),
+      ),
+    );
+  }
+  if (!r.semMidia && !r.soLeve && r.tamanhoLeve > 0) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), deixarSoALeve(r)) },
+        'Deixar só a versão leve',
+        el('small', {
+          texto: `Troca o vídeo desta tela pela versão leve (${C.formatarTamanho(r.tamanhoLeve)}, 540p). Acontece sozinho ${C.DIAS_COM_VIDEO_COMPLETO} dias depois da reunião.`,
+        }),
+      ),
+    );
+  }
+  if (!r.semMidia) {
+    itens.push(
+      el(
+        'button',
+        { type: 'button', onclick: () => (fechar(), liberarEspaco(r)) },
+        'Liberar espaço',
+        el('small', { texto: `Apaga o ${r.modo === 'audio' ? 'áudio' : 'vídeo'} desta tela e mantém a transcrição.` }),
+      ),
+    );
+  }
+  itens.push(
+    el(
+      'button',
+      { type: 'button', class: 'perigo', onclick: () => (fechar(), apagar(r)) },
+      'Apagar reunião',
+      el('small', { texto: 'Some desta lista, com a transcrição. Os arquivos em Downloads continuam.' }),
+    ),
+  );
+  detalhes.append(el('summary', { class: 'botao', title: 'Mais opções' }, icone('mais'), 'Mais'), el('div', { class: 'menu' }, itens));
+  detalhes.addEventListener('toggle', () => detalhes.open && posicionarMenu(detalhes));
+  return detalhes;
+}
+
+// O menu abre preso à janela (position: fixed), embaixo do botão se couber, senão em cima; se
+// não couber de jeito nenhum (tela baixa), ocupa a altura que há e rola. Assim nenhum painel com
+// rolagem corta "Liberar espaço" ou "Apagar reunião", como acontecia com o "Mais" perto da borda.
+function posicionarMenu(detalhes) {
+  const menu = detalhes.querySelector('.menu');
+  if (!menu) return;
+  const margem = 8;
+  menu.classList.add('solto');
+  Object.assign(menu.style, { left: '0px', top: '0px', maxHeight: '' });
+  const botao = detalhes.querySelector('summary').getBoundingClientRect();
+  const { width } = menu.getBoundingClientRect();
+  let { height } = menu.getBoundingClientRect();
+  let left = botao.left;
+  if (left + width > innerWidth - margem) left = botao.right - width;
+  left = Math.max(margem, Math.min(left, innerWidth - margem - width));
+  let top;
+  if (botao.bottom + 6 + height <= innerHeight - margem) top = botao.bottom + 6;
+  else if (botao.top - 6 - height >= margem) top = botao.top - 6 - height;
+  else {
+    height = Math.min(height, innerHeight - 2 * margem);
+    menu.style.maxHeight = `${height}px`;
+    top = Math.max(margem, Math.min(botao.bottom + 6, innerHeight - margem - height));
+  }
+  Object.assign(menu.style, { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` });
+}
+
+// Preso à janela, o menu não acompanha a rolagem: fecha ao rolar ou mudar o tamanho da tela.
+function fecharMenus(e) {
+  for (const d of document.querySelectorAll('details.mais[open]')) if (!e || !d.contains(e.target)) d.open = false;
+}
+document.addEventListener('scroll', fecharMenus, true);
+window.addEventListener('resize', () => fecharMenus());
+
+function falaAtualIndice(ms) {
+  const itens = estado.itensDeFala;
+  let ini = 0;
+  let fim = itens.length - 1;
+  let achado = -1;
+  while (ini <= fim) {
+    const meio = (ini + fim) >> 1;
+    if (itens[meio].ms <= ms) {
+      achado = meio;
+      ini = meio + 1;
+    } else fim = meio - 1;
+  }
+  return achado;
+}
+
+let falaDestacada = null;
+function destacarFalaAtual() {
+  const m = estado.midia;
+  if (!m || !Number.isFinite(m.duration) || m.currentTime > m.duration) return;
+  // Antes de dar play não há "fala atual".
+  const i = m.paused && m.currentTime === 0 ? -1 : falaAtualIndice(m.currentTime * 1000 + 300);
+  const li = i >= 0 ? estado.itensDeFala[i].li : null;
+  if (li === falaDestacada) return;
+  falaDestacada?.classList.remove('atual');
+  falaDestacada = li;
+  if (!li) return;
+  li.classList.add('atual');
+  if (estado.ui?.seguir.checked && !m.paused && Date.now() - estado.ultimaRolagemManual > 4000) {
+    li.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+function irPara(ms) {
+  const m = estado.midia;
+  if (!m) return;
+  m.currentTime = Math.max(0, ms / 1000 - 0.5);
+  m.play().catch(() => {});
+}
+
+function renderFalas() {
+  const ui = estado.ui;
+  if (!ui) return;
+  const r = atual();
+  const lista = ui.falas;
+  const noFim = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
+  const busca = estado.buscaNaReuniao;
+  const falas = busca ? estado.falas.filter((f) => C.casaBusca(`${f.quem} ${f.texto}`, busca)) : estado.falas;
+  ui.contagem.textContent = busca
+    ? `${falas.length} de ${estado.falas.length} falas`
+    : `${estado.falas.length} ${estado.falas.length === 1 ? 'fala' : 'falas'}${r?.transcricaoDe === 'audio' && estado.falas.length ? ' · pelo áudio' : ''}`;
+  estado.itensDeFala = [];
+  falaDestacada = null;
+
+  if (!estado.falas.length) {
+    lista.replaceChildren(
+      el(
+        'li',
+        { class: 'transcricao-vazia' },
+        el('strong', { texto: r?.status === 'gravando' ? 'Aguardando as primeiras falas…' : 'Nenhuma fala transcrita' }),
+        C.motivoSemTranscricao(r?.status === 'gravando' ? null : r),
+        r && podeTranscrever(r) && botao('mic', 'Transcrever pelo áudio', () => transcrever(r)),
+      ),
+    );
+    return;
+  }
+  if (!falas.length) {
+    lista.replaceChildren(el('li', { class: 'transcricao-vazia', texto: `Nenhuma fala com “${busca}”.` }));
+    return;
+  }
+  const podeTocar = Boolean(estado.midia);
+  const itens = [];
+  let anterior = null;
+  for (const f of falas) {
+    const continua = !busca && anterior && anterior.quem === f.quem && f.inicioMs - (anterior.fimMs || anterior.inicioMs) < 60000;
+    const tempo = C.formatarTempo(f.inicioMs);
+    const li = el(
+      'li',
+      { class: `fala cor-${C.corDaPessoa(f.quem)}${continua ? ' continua' : ''}${podeTocar ? ' clicavel' : ''}` },
+      el('span', { class: 'avatar', texto: C.iniciais(f.quem) }),
+      el(
+        'div',
+        {},
+        el('div', { class: 'fala-cabeca' }, el('span', { class: 'fala-quem-nome', texto: f.quem }), el('button', { class: 'tempo', type: 'button', texto: tempo, title: 'Ir para este momento' })),
+        el('p', { 'data-tempo': tempo }, busca ? marcar(f.texto, busca) : f.texto),
+      ),
+    );
+    li.addEventListener('click', () => {
+      if (window.getSelection()?.toString()) return; // selecionando texto para copiar
+      irPara(f.inicioMs);
+    });
+    itens.push(li);
+    estado.itensDeFala.push({ ms: f.inicioMs, li });
+    anterior = f;
+  }
+  lista.replaceChildren(...itens);
+  // Ao vivo: se a pessoa estava no fim, continua no fim.
+  if (r?.status === 'gravando' && noFim) lista.scrollTop = lista.scrollHeight;
+  destacarFalaAtual();
+}
+
+async function selecionar(id) {
+  const r = estado.reunioes.find((x) => x.id === id);
+  if (!r) return renderBoasVindas();
+  const mudou = id !== estado.id || !estado.ui;
+  estado.id = id;
+  if (location.hash.slice(1) !== id) history.replaceState(null, '', `${location.pathname}${location.search}#${id}`);
+  for (const item of document.querySelectorAll('.item')) item.setAttribute('aria-current', 'false');
+  renderLista();
+  estado.falas = await db.lerFalas(id);
+  if (estado.id !== id) return;
+  if (mudou) {
+    estado.buscaNaReuniao = '';
+    montarDetalhe(r);
+  }
+  preencherCabecalho(r);
+  preencherFaixas(r);
+  preencherAcoes(r);
+  renderFalas();
+  if (mudou || estado.midiaDe !== id) await carregarMidia(r);
+}
+
+// Atualização ao vivo (gravação em andamento) ou depois de terminar.
+async function atualizarDetalhe() {
+  const r = atual();
+  if (!r || !estado.ui) return;
+  estado.falas = await db.lerFalas(r.id);
+  preencherCabecalho(r);
+  preencherFaixas(r);
+  preencherAcoes(r);
+  renderFalas();
+  // Se o vídeo completo virou versão leve com a tela aberta, troca o que está tocando.
+  const temMidia = Boolean(estado.midia) && estado.midiaDe === r.id && estado.midiaSoLeve === Boolean(r.soLeve);
+  if (r.status === 'pronta' && !r.semMidia && !temMidia) await carregarMidia(r);
+}
+
+// ------------------------------------------------------------- ações
+
+async function renomear(titulo) {
+  const r = atual();
+  const limpo = String(titulo || '').trim();
+  if (!r || !limpo || limpo === r.titulo) return;
+  await db.atualizarReuniao(r.id, (x) => ({ ...x, titulo: limpo, tituloEditado: true }));
+  r.titulo = limpo;
+  renderLista();
+  aviso('Título salvo.');
+}
+
+async function baixarBlob(blob, nome) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const id = await chrome.downloads.download({ url, filename: `${C.PASTA_NO_PC}/${nome}`, conflictAction: 'uniquify', saveAs: false });
+    const ouvir = (d) => {
+      if (d.id === id && d.state && d.state.current !== 'in_progress') {
+        URL.revokeObjectURL(url);
+        chrome.downloads.onChanged.removeListener(ouvir);
+      }
+    };
+    chrome.downloads.onChanged.addListener(ouvir);
+    return id;
+  } catch (e) {
+    URL.revokeObjectURL(url);
+    throw e;
+  }
+}
+
+async function baixarTranscricao(r) {
+  const texto = '\ufeff' + C.transcricaoEmTexto(r, estado.falas);
+  await baixarBlob(new Blob([texto], { type: 'text/plain;charset=utf-8' }), `${C.nomeDeArquivo(r.titulo, r.inicio)} - transcrição.txt`);
+  aviso('Transcrição salva em Downloads › Reuniões iBPO.');
+}
+
+// O vídeo completo enquanto ele existir; depois, a versão leve.
+async function arquivoParaTocar(r) {
+  if (!r.soLeve) {
+    const completo = await db.arquivoDaReuniao(r.id, r.mime);
+    if (completo) return completo;
+  }
+  return db.arquivoLeve(r.id, r.mimeLeve);
+}
+
+// Quem copia é o background: um arquivo por vez, e a cópia que parar recomeça sozinha.
+async function baixarVideo(r, parte) {
+  const res = await chrome.runtime.sendMessage({ tipo: 'baixar-no-pc', id: r.id, parte }).catch((e) => ({ erro: String(e?.message || e) }));
+  if (!res?.ok) return aviso(`Não consegui baixar: ${res?.erro || 'erro desconhecido'}.`, 6000);
+  await recarregar();
+  aviso('Salvando em Downloads › Reuniões iBPO. Pode sair desta tela.', 5000);
+}
+
+async function cancelarCopia(r, parte) {
+  await chrome.runtime.sendMessage({ tipo: 'cancelar-copia', id: r.id, parte }).catch(() => {});
+  await recarregar();
+}
+
+function downloadPronto(r) {
+  for (const parte of ['completo', 'leve']) if (r.copias?.[parte]?.estado === 'pronta') return r.copias[parte].downloadId;
+  return r.downloadId;
+}
+
+async function mostrarNaPasta(r) {
+  const id = downloadPronto(r);
+  const [d] = await chrome.downloads.search({ id }).catch(() => []);
+  if (d && d.exists !== false && d.state === 'complete') chrome.downloads.show(id);
+  else aviso(`O arquivo não está mais em Downloads. Use “${r.modo === 'audio' ? 'Baixar áudio' : 'Baixar vídeo'}” para salvar de novo.`, 6000);
+}
+
+// Situação das cópias em Downloads, embaixo dos botões. A porcentagem anda sem refazer a tela.
+let timerDasCopias = null;
+function preencherCopias(r) {
+  clearInterval(timerDasCopias);
+  const ui = estado.ui;
+  if (!r.copias) {
+    ui.arquivo.replaceChildren(
+      ...(r.arquivoNoPc ? [el('div', { class: 'arquivo-no-pc' }, icone('certo'), el('span', { texto: `Cópia salva em Downloads/${r.arquivoNoPc}` }))] : []),
+    );
+    return;
+  }
+  const opcoesDe = (parte) => ({ soUmVideo: !(r.tamanhoLeve > 0 && r.tamanho > 0), tamanho: C.formatarTamanho(parte === 'leve' ? r.tamanhoLeve : r.tamanho) });
+  const andando = [];
+  const linhas = [];
+  for (const parte of copias.PARTES) {
+    const c = r.copias[parte];
+    if (!c || (parte === 'transcricao' && !['falhou', 'cancelada'].includes(c.estado))) continue;
+    const texto = el('span', { texto: copias.textoDaCopia(parte, c, opcoesDe(parte)) });
+    const ativa = copias.copiaAtiva(r, parte);
+    const linha = el('div', { class: `arquivo-no-pc ${c.estado}` }, ativa ? el('span', { class: 'giro', 'aria-hidden': 'true' }) : icone(c.estado === 'pronta' ? 'certo' : 'alerta'), texto);
+    if (c.estado === 'falhou') linha.append(el('button', { type: 'button', class: 'link', onclick: () => baixarVideo(r, parte) }, 'Tentar de novo'));
+    if (ativa && parte === 'completo') linha.append(el('button', { type: 'button', class: 'link', onclick: () => cancelarCopia(r, parte) }, 'Cancelar'));
+    if (c.estado === 'baixando') andando.push({ parte, c, texto });
+    linhas.push(linha);
+  }
+  if (copias.algumaAtiva(r)) linhas.push(el('p', { class: 'copia-dica', texto: 'Pode usar o computador normalmente. Se o navegador fechar no meio, a cópia recomeça sozinha quando ele abrir.' }));
+  ui.arquivo.replaceChildren(...linhas);
+  if (!andando.length) return;
+  const medir = async () => {
+    for (const { parte, c, texto } of andando) {
+      const [d] = await chrome.downloads.search({ id: c.downloadId }).catch(() => []);
+      if (d?.state === 'in_progress' && d.totalBytes > 0) texto.textContent = copias.textoDaCopia(parte, c, { ...opcoesDe(parte), fracao: d.bytesReceived / d.totalBytes });
+    }
+  };
+  timerDasCopias = setInterval(medir, 1000);
+  medir();
+}
+
+// Tirar o vídeo daqui com a cópia no meio deixaria a pessoa sem nenhum dos dois.
+function copiaEmAndamento(r) {
+  if (!copias.algumaAtiva(r)) return false;
+  aviso('A cópia em Downloads ainda não terminou. Espere ela acabar (ou cancele) e tente de novo.', 6000);
+  return true;
+}
+
+async function liberarEspaco(r) {
+  if (copiaEmAndamento(r)) return;
+  const semCopia = !copias.temCopia(r, 'completo') && !copias.temCopia(r, 'leve');
+  const ok = await confirmar(
+    'Liberar espaço?',
+    `O ${r.modo === 'audio' ? 'áudio' : 'vídeo'} sai desta tela e a transcrição fica. ${
+      semCopia ? 'Esta reunião não tem cópia em Downloads: se quiser guardar o arquivo, baixe antes.' : 'A cópia em Downloads › Reuniões iBPO continua no computador.'
+    }`,
+    'Liberar espaço',
+  );
+  if (!ok) return;
+  await db.apagarMidia(r.id);
+  await recarregar();
+  aviso('Espaço liberado.');
+  atualizarEspaco();
+}
+
+async function deixarSoALeve(r) {
+  if (copiaEmAndamento(r)) return;
+  const semCopia = !copias.temCopia(r, 'completo');
+  const ok = await confirmar(
+    'Deixar só a versão leve?',
+    `O vídeo completo (${C.formatarTamanho(r.tamanho)}) sai desta tela e fica a versão leve (${C.formatarTamanho(r.tamanhoLeve)}): 540p e 3 quadros por segundo, com o mesmo áudio. ${
+      semCopia ? 'O vídeo completo desta reunião não está em Downloads: se quiser guardá-lo, baixe antes.' : 'A cópia completa em Downloads › Reuniões iBPO continua no computador.'
+    }`,
+    'Deixar só a leve',
+  );
+  if (!ok) return;
+  await db.deixarSoALeve(r.id);
+  liberarMidia();
+  estado.midiaDe = null;
+  await recarregar();
+  aviso('Pronto: ficou só a versão leve.');
+  atualizarEspaco();
+}
+
+async function apagar(r) {
+  const ok = await confirmar(
+    'Apagar esta reunião?',
+    `“${r.titulo}” some desta lista, com a gravação e a transcrição. Isso não tem volta. Os arquivos que já estão em Downloads continuam no computador.`,
+    'Apagar',
+  );
+  if (!ok) return;
+  await db.apagarReuniao(r.id);
+  liberarMidia();
+  estado.id = null;
+  estado.textos = null;
+  estado.reunioes = await lerReunioes();
+  renderLista();
+  if (estado.reunioes[0]) await selecionar(estado.reunioes[0].id);
+  else renderBoasVindas();
+  aviso('Reunião apagada.');
+  atualizarEspaco();
+}
+
+// ------------------------------------------- versão leve das antigas e importar
+
+// Uma tarefa longa por vez, com a faixa embaixo do topo mostrando o progresso.
+const tarefa = { rodando: false, cancelar: false, aoCancelar: null, dispensada: sessionStorage.getItem('leve-dispensada') === '1' };
+
+function faixaTarefa({ titulo, detalhe = '', progresso = null, sim = null, nao = null }) {
+  $('#faixa-tarefa').hidden = false;
+  $('#tarefa-titulo').textContent = titulo;
+  $('#tarefa-detalhe').textContent = detalhe;
+  $('#tarefa-barra').hidden = progresso == null;
+  if (progresso != null) $('#tarefa-progresso').style.width = `${Math.round(progresso * 100)}%`;
+  for (const [id, b] of [['#tarefa-sim', sim], ['#tarefa-nao', nao]]) {
+    const botao = $(id);
+    botao.hidden = !b;
+    botao.disabled = false;
+    if (b) {
+      botao.textContent = b.texto;
+      botao.onclick = b.acao;
+    }
+  }
+}
+
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+function pendentesDaLeve() {
+  return estado.reunioes.filter((r) => C.precisaDaLeve(r) && !r.leveFalhouEm);
+}
+
+// Reuniões gravadas antes da 1.0.4: oferece gerar a versão leve delas.
+function mostrarFaixaDaLeve() {
+  if (tarefa.rodando) return;
+  const pendentes = pendentesDaLeve();
+  if (!pendentes.length || tarefa.dispensada) {
+    $('#faixa-tarefa').hidden = true;
+    return;
+  }
+  const total = pendentes.reduce((s, r) => s + (r.tamanho || 0), 0);
+  const horas = pendentes.reduce((s, r) => s + (r.duracaoMs || 0), 0) / 3_600_000;
+  faixaTarefa({
+    titulo: `${plural(pendentes.length, 'reunião antiga ainda não tem', 'reuniões antigas ainda não têm')} a versão leve (${C.formatarTamanho(total)} guardados)`,
+    detalhe: `A versão leve (540p) é feita aqui no computador e fica cerca de 20 vezes menor; ${C.DIAS_COM_VIDEO_COMPLETO} dias depois da reunião, fica só ela. Leva cerca de ${Math.max(1, Math.round(horas * 2))} min.`,
+    sim: { texto: 'Gerar versão leve', acao: () => gerarLeve(pendentes.map((r) => r.id)) },
+    nao: {
+      texto: 'Agora não',
+      acao: () => {
+        tarefa.dispensada = true;
+        sessionStorage.setItem('leve-dispensada', '1');
+        mostrarFaixaDaLeve();
+      },
+    },
+  });
+}
+
+async function haGravacaoEmAndamento() {
+  return (await db.listarReunioes()).some((r) => r.status === 'gravando');
+}
+
+// Roda `trabalho(item, aoProgredir)` em cada item, mostrando o progresso. Devolve o que deu certo e o que falhou.
+async function executarTarefa(itens, { titulo, nome, trabalho }) {
+  if (tarefa.rodando) {
+    aviso('Espere terminar o que está em andamento.');
+    return null;
+  }
+  tarefa.rodando = true;
+  tarefa.cancelar = false;
+  const feitos = [];
+  const falhas = [];
+  const parar = { texto: 'Parar', acao: () => ((tarefa.cancelar = true), ($('#tarefa-nao').disabled = true), tarefa.aoCancelar?.()) };
+  try {
+    for (let i = 0; i < itens.length && !tarefa.cancelar; i++) {
+      if (await haGravacaoEmAndamento()) {
+        falhas.push({ item: itens[i], erro: 'parei porque começou uma gravação' });
+        aviso('Parei porque começou uma gravação. Continue depois que ela terminar.', 8000);
+        break;
+      }
+      const aoProgredir = (f, situacao = `${Math.round(f * 100)}%`) =>
+        faixaTarefa({
+          titulo: `${titulo}: ${i + 1} de ${itens.length}`,
+          detalhe: `${nome(itens[i])} · ${situacao} · deixe esta aba aberta`,
+          progresso: (i + f) / itens.length,
+          nao: parar,
+        });
+      aoProgredir(0);
+      try {
+        feitos.push(await trabalho(itens[i], aoProgredir));
+      } catch (e) {
+        if (tarefa.cancelar) break;
+        console.warn('[Gravador]', titulo, e);
+        falhas.push({ item: itens[i], erro: String(e?.message || e), causa: e });
+      }
+    }
+  } finally {
+    tarefa.rodando = false;
+    tarefa.aoCancelar = null;
+    $('#faixa-tarefa').hidden = true;
+  }
+  return { feitos, falhas, cancelado: tarefa.cancelar };
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (!tarefa.rodando) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+
+async function gerarLeveDaReuniao(id, aoProgredir) {
+  const r = await db.lerReuniao(id);
+  if (!C.precisaDaLeve(r)) return { antes: 0, depois: 0 };
+  const pedacos = await db.lerPedacos(id);
+  if (!pedacos.length) throw new Error('o vídeo desta reunião não está mais guardado');
+  try {
+    const res = await converterParaLeve(
+      pedacosDosBlobs(pedacos.map((p) => p.blob)),
+      { duracaoMs: r.duracaoMs, aoProgredir, cancelado: () => tarefa.cancelar },
+    );
+    await conferirArquivo(res.blob, res.duracaoMs, { video: res.largura > 0 });
+    await db.salvarPedacoLeve(id, 0, res.blob);
+    const nova = await db.atualizarReuniao(id, (x) => {
+      const { leveFalhouEm, leveErro, ...resto } = x;
+      return { ...resto, mimeLeve: res.mime, tamanhoLeve: res.blob.size, leveGeradaEm: Date.now() };
+    });
+    // Como nas reuniões novas: passados 3 dias, fica só a leve (a cópia em Downloads não muda).
+    if (nova && C.hojeFicaSoALeve(nova, estado.config)) await db.deixarSoALeve(id);
+    return { antes: r.tamanho || 0, depois: res.blob.size };
+  } catch (e) {
+    if (!tarefa.cancelar) await db.atualizarReuniao(id, (x) => ({ ...x, leveFalhouEm: Date.now(), leveErro: String(e?.message || e) }));
+    throw e;
+  }
+}
+
+async function gerarLeve(ids) {
+  const nomes = new Map(estado.reunioes.map((r) => [r.id, r.titulo]));
+  const res = await executarTarefa(ids, { titulo: 'Gerando a versão leve', nome: (id) => nomes.get(id) || 'Reunião', trabalho: gerarLeveDaReuniao });
+  if (!res) return;
+  liberarMidia();
+  await recarregar();
+  atualizarEspaco();
+  const liberado = res.feitos.reduce((s, f) => s + Math.max(0, f.antes - f.depois), 0);
+  const partes = [];
+  if (res.feitos.length) partes.push(`Versão leve pronta em ${plural(res.feitos.length, 'reunião', 'reuniões')}.`);
+  if (res.feitos.length && liberado) partes.push(`Quando ficar só ela, libera ${C.formatarTamanho(liberado)}.`);
+  if (res.falhas.length) partes.push(`Não deu em ${plural(res.falhas.length, 'reunião', 'reuniões')}: ${res.falhas[0].erro}.`);
+  if (res.cancelado) partes.push('Parado: o resto continua como estava.');
+  aviso(partes.join(' ') || 'Nada para fazer.', 9000);
+  mostrarFaixaDaLeve();
+}
+
+// --- transcrever pelo áudio, com o Gemini e a chave da própria pessoa
+
+// Fora do `config`: o script que roda na página do Meet lê o config e não precisa da chave.
+const lerChaveDoGemini = () => db.lerAjuste('chave-do-gemini');
+
+const trechosProntos = new Map(); // reunião → trechos já transcritos, para continuar se um falhar
+
+function podeTranscrever(r) {
+  return r.status === 'pronta' && !r.semMidia;
+}
+
+// A versão leve tem o mesmo áudio num arquivo ~20 vezes menor; se ela parou antes do fim, vale o completo.
+async function audioDaReuniao(r) {
+  const cancelado = () => tarefa.cancelar;
+  const fontes = [db.lerPedacosLeves, ...(r.soLeve ? [] : [db.lerPedacos])];
+  let melhor = null;
+  let erro = null;
+  for (const ler of fontes) {
+    const pedacos = await ler(r.id);
+    if (!pedacos.length) continue;
+    try {
+      const audio = await separarAudio(pedacosDosBlobs(pedacos.map((p) => p.blob)), { cancelado });
+      audio.fimMs = audio.blocos[audio.blocos.length - 1].tempoMs;
+      if (!melhor || audio.fimMs > melhor.fimMs + 1000) melhor = audio;
+      if (melhor.fimMs >= (r.duracaoMs || 0) - 10_000) break;
+    } catch (e) {
+      if (tarefa.cancelar) throw e;
+      erro = e;
+    }
+  }
+  if (!melhor) throw erro || new Error('o áudio desta reunião não está mais guardado');
+  return melhor;
+}
+
+async function transcreverReuniao(id, chave, aoProgredir) {
+  const r = await db.lerReuniao(id);
+  if (!r) throw new Error('a reunião não está mais na lista');
+  const controle = new AbortController();
+  tarefa.aoCancelar = () => controle.abort();
+  aoProgredir(0.02, 'separando o áudio');
+  const audio = await audioDaReuniao(r);
+  // As legendas dizem de quem é cada voz (as desta reunião, ou as guardadas numa transcrição anterior).
+  const legendas = r.transcricaoDe === 'audio' ? (await db.lerFalasDasLegendas(id)) || [] : await db.lerFalas(id);
+  if (!trechosProntos.has(id)) trechosProntos.set(id, new Map());
+  const falas = await transcreverPeloAudio(audio, {
+    chave,
+    legendas,
+    nomes: C.participantes(legendas),
+    aoProgredir,
+    sinal: controle.signal,
+    prontos: trechosProntos.get(id),
+  });
+  const guardarAntiga = r.transcricaoDe !== 'audio' && legendas.length > 0;
+  await db.trocarFalas(
+    id,
+    falas,
+    // os participantes não mudam: "Pessoa 1" não serve para o nome da reunião nem para o filtro por pessoa
+    { transcricaoDe: 'audio', transcritaEm: Date.now(), ...(guardarAntiga ? { temFalasDasLegendas: true } : {}) },
+    { guardarAntiga },
+  );
+  trechosProntos.delete(id);
+  return falas.length;
+}
+
+async function transcrever(r) {
+  if (tarefa.rodando) return aviso('Espere terminar o que está em andamento.');
+  const chave = await lerChaveDoGemini();
+  if (!chave) return abrirAjustes({ avisoDaChave: 'Para transcrever pelo áudio, cole a chave aqui e salve.' });
+  const custo = custoEstimado(r.duracaoMs).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ok = await confirmar(
+    'Transcrever pelo áudio?',
+    `O áudio desta reunião (${C.formatarDuracao(r.duracaoMs)}) vai para o Gemini, do Google, usando a sua chave. Custo estimado: US$ ${custo === '0,00' ? '0,01' : custo}, ou nada na chave gratuita.${
+      estado.falas.length ? ' A transcrição de agora é trocada pela nova.' : ''
+    }`,
+    'Transcrever',
+    { perigo: false },
+  );
+  if (!ok) return;
+  const res = await executarTarefa([r.id], { titulo: 'Transcrevendo pelo áudio', nome: () => r.titulo, trabalho: (id, aoProgredir) => transcreverReuniao(id, chave, aoProgredir) });
+  if (!res) return;
+  await recarregar();
+  if (res.feitos.length) aviso(`Transcrição pronta: ${plural(res.feitos[0], 'fala', 'falas')}.`, 6000);
+  else if (res.cancelado) aviso('Parado. A transcrição continua como estava.', 6000);
+  else if (res.falhas.length) {
+    const texto = `Não consegui transcrever: ${res.falhas[0].erro}.`;
+    if (res.falhas[0].causa?.chave) await abrirAjustes({ avisoDaChave: texto });
+    else aviso(texto, 12000);
+  }
+}
+
+async function voltarParaAsLegendas(r) {
+  const legendas = await db.lerFalasDasLegendas(r.id);
+  if (!legendas?.length) return aviso('A transcrição das legendas não está mais guardada.');
+  await db.trocarFalas(r.id, legendas, { transcricaoDe: 'legendas' });
+  await recarregar();
+  aviso('Voltou a transcrição das legendas.');
+}
+
+// --- importar de Downloads › Reuniões iBPO (para quem reinstalou o gravador ou trocou de computador)
+
+async function escolherArquivos() {
+  if (typeof window.showDirectoryPicker === 'function') {
+    try {
+      const pasta = await window.showDirectoryPicker({ id: 'reunioes-ibpo', mode: 'read', startIn: 'downloads' });
+      const arquivos = [];
+      for await (const item of pasta.values()) {
+        if (item.kind === 'file' && /\.(webm|txt)$/i.test(item.name)) arquivos.push(await item.getFile());
+      }
+      return { arquivos, pasta: pasta.name };
+    } catch (e) {
+      if (e?.name === 'AbortError') return null;
+      console.warn('[Gravador] pasta', e);
+    }
+  }
+  // Sem o seletor de pasta (ou o Chrome recusou a pasta): escolher os arquivos.
+  return new Promise((ok) => {
+    const input = $('#importar-arquivos');
+    input.value = '';
+    input.onchange = () => ok({ arquivos: [...input.files], pasta: null });
+    input.oncancel = () => ok(null);
+    try {
+      input.click();
+    } catch {
+      ok(null);
+    }
+  });
+}
+
+async function importarGrupo(g, aoProgredir, porNome, pasta) {
+  const txt = g.transcricao ? C.lerTranscricaoEmTexto(await porNome.get(g.transcricao).text()) : null;
+  const video = g.video ? porNome.get(g.video.nome) : null;
+  const id = crypto.randomUUID();
+  let midia = { semMidia: true, tamanho: 0 };
+  let duracaoMs = txt?.duracaoMs || 0;
+  if (video) {
+    try {
+      const res = await converterParaLeve(pedacosDoArquivo(video), { aoProgredir, cancelado: () => tarefa.cancelar });
+      await conferirArquivo(res.blob, res.duracaoMs, { video: res.largura > 0 });
+      await db.salvarPedacoLeve(id, 0, res.blob);
+      // O arquivo completo continua na pasta; aqui fica só a versão leve.
+      midia = { semMidia: false, soLeve: true, tamanho: video.size, mime: video.type || 'video/webm', tamanhoLeve: res.blob.size, mimeLeve: res.mime, leveGeradaEm: Date.now() };
+      duracaoMs = res.duracaoMs || duracaoMs;
+    } catch (e) {
+      if (tarefa.cancelar) throw e;
+      // Não deu para converter: guarda o vídeo como veio, para a reunião voltar inteira.
+      console.warn('[Gravador] importar sem versão leve', e);
+      await db.salvarPedaco(id, 0, video);
+      midia = { semMidia: false, tamanho: video.size, mime: video.type || 'video/webm', pedacos: 1, leveFalhouEm: Date.now(), leveErro: String(e?.message || e) };
+    }
+  }
+  const falas = txt?.falas || [];
+  if (!duracaoMs && falas.length) duracaoMs = falas[falas.length - 1].fimMs;
+  const arquivo = g.video?.nome || g.transcricao;
+  if (falas.length) await db.salvarFalas(id, falas);
+  await db.salvarReuniao({
+    id,
+    titulo: txt?.titulo || g.titulo,
+    codigo: '',
+    url: '',
+    inicio: g.inicio,
+    fim: g.inicio + duracaoMs,
+    duracaoMs,
+    modo: g.video?.audio ? 'audio' : 'video',
+    status: 'pronta',
+    motivoDoFim: 'importada',
+    importadaEm: Date.now(),
+    arquivoImportado: arquivo,
+    // "Cópia salva em Downloads" só quando o vídeo veio da pasta do gravador
+    arquivoNoPc: video && pasta === C.PASTA_NO_PC ? `${C.PASTA_NO_PC}/${g.video.nome}` : undefined,
+    participantes: txt?.participantes?.length ? txt.participantes : C.participantes(falas),
+    totalFalas: falas.length,
+    pedacos: 0,
+    avisos: [],
+    ...midia,
+  });
+  return { id };
+}
+
+async function importar() {
+  if (tarefa.rodando) return aviso('Espere terminar o que está em andamento.');
+  const escolha = await escolherArquivos();
+  if (!escolha) return;
+  const porNome = new Map(escolha.arquivos.map((f) => [f.name.normalize('NFC'), f]));
+  const { grupos } = C.agruparArquivosDeReuniao([...porNome.keys()]);
+  if (!grupos.length) {
+    return aviso('Não achei arquivos do gravador aí. Escolha a pasta Downloads › Reuniões iBPO (os arquivos começam com a data, como “2026-12-17 16h34 - …”).', 9000);
+  }
+  const existentes = await db.listarReunioes();
+  const novos = grupos.filter((g) => !C.jaEstaNaLista(existentes, g.inicio));
+  if (!novos.length) return aviso(`${grupos.length === 1 ? 'Essa reunião já está' : `As ${grupos.length} reuniões dessa pasta já estão`} na lista.`, 6000);
+  const res = await executarTarefa(novos, {
+    titulo: 'Importando',
+    nome: (g) => g.titulo,
+    trabalho: (g, aoProgredir) => importarGrupo(g, aoProgredir, porNome, escolha.pasta),
+  });
+  if (!res) return;
+  await recarregar();
+  atualizarEspaco();
+  if (res.feitos.length) await selecionar(res.feitos[res.feitos.length - 1].id);
+  const partes = [];
+  if (res.feitos.length) partes.push(`${plural(res.feitos.length, 'reunião importada', 'reuniões importadas')}.`);
+  const jaTinha = grupos.length - novos.length;
+  if (jaTinha) partes.push(`${plural(jaTinha, 'já estava', 'já estavam')} na lista.`);
+  if (res.falhas.length) partes.push(`Não deu em ${plural(res.falhas.length, 'reunião', 'reuniões')}: ${res.falhas[0].erro}.`);
+  if (res.cancelado) partes.push('Parado no meio: o que já entrou fica.');
+  aviso(partes.join(' '), 9000);
+}
+
+// ------------------------------------------------------------ ajustes
+
+async function abrirAjustes({ avisoDaChave = '' } = {}) {
+  const f = $('#form-ajustes');
+  const c = estado.config;
+  f.salvarNoPc.checked = c.salvarNoPc;
+  f.copiaCompleta.checked = c.copiaCompleta !== false;
+  f.copiaCompleta.disabled = !c.salvarNoPc;
+  f.soLeveDepoisDeDias.checked = c.soLeveDepoisDeDias !== false;
+  f.seuNome.value = c.seuNome;
+  f.avisarNoChat.checked = c.avisarNoChat;
+  f.textoDoAviso.value = c.textoDoAviso;
+  f.chaveDoGemini.value = (await lerChaveDoGemini()) || '';
+  $('#versao').textContent = `Versão ${nomeDaVersao()}`;
+  $('#procurar-atualizacao').hidden = !atualizacaoConfigurada();
+  $('#aviso-da-chave').textContent = avisoDaChave;
+  $('#aviso-da-chave').hidden = !avisoDaChave;
+  $('#ajustes').showModal();
+  if (avisoDaChave) f.chaveDoGemini.focus();
+}
+
+async function salvarAjustes() {
+  const f = $('#form-ajustes');
+  const config = {
+    ...estado.config,
+    salvarNoPc: f.salvarNoPc.checked,
+    copiaCompleta: f.copiaCompleta.checked,
+    soLeveDepoisDeDias: f.soLeveDepoisDeDias.checked,
+    seuNome: f.seuNome.value.trim(),
+    avisarNoChat: f.avisarNoChat.checked,
+    textoDoAviso: f.textoDoAviso.value.trim() || C.CONFIG_PADRAO.textoDoAviso,
+  };
+  estado.config = config;
+  const chave = f.chaveDoGemini.value.replace(/\s+/g, '');
+  const chaveMudou = chave !== ((await lerChaveDoGemini()) || '');
+  await chrome.storage.local.set({ config });
+  if (chaveMudou) await db.salvarAjuste('chave-do-gemini', chave);
+  aviso('Ajustes salvos.');
+  if (chaveMudou && chave) conferirChaveSalva(chave);
+  if (config.soLeveDepoisDeDias) chrome.runtime.sendMessage({ tipo: 'arrumar-espaco' }).catch(() => {});
+}
+
+// Avisa na hora se a chave foi colada errada (a consulta não envia áudio nem gasta).
+async function conferirChaveSalva(chave) {
+  try {
+    await conferirChave(chave);
+    aviso('Ajustes salvos. O Gemini aceitou a chave: já dá para transcrever pelo áudio.', 7000);
+  } catch (e) {
+    aviso(`Ajustes salvos, mas ${e?.message || e}.`, 12000);
+  }
+}
+
+async function atualizarEspaco() {
+  try {
+    const { usage } = await navigator.storage.estimate();
+    $('#espaco').textContent = `${C.formatarTamanho(usage || 0)} usados`;
+  } catch {
+    $('#espaco').textContent = '';
+  }
+}
+
+// Uma cópia de teste traz "version_name" no manifest (ex.: "1.0.5 teste") para não ser confundida com a publicada.
+function nomeDaVersao() {
+  const m = chrome.runtime.getManifest();
+  return m.version_name || m.version;
+}
+
+async function conferirFaixaDeAtualizacao() {
+  const { atualizacao } = await chrome.storage.local.get('atualizacao');
+  const instalada = chrome.runtime.getManifest().version;
+  const tem = atualizacao && C.versaoMaior(atualizacao.versao, instalada);
+  $('#faixa-atualizacao').hidden = !tem;
+  if (tem) $('#texto-atualizacao').textContent = `Nova versão ${atualizacao.versao} do gravador disponível.`;
+  // Botão ao lado da engrenagem: mostra a versão e procura atualização; com versão nova, leva a atualizar.
+  const botao = $('#botao-atualizacao');
+  botao.hidden = !atualizacaoConfigurada();
+  botao.classList.toggle('tem-nova', Boolean(tem));
+  $('#botao-atualizacao-texto').textContent = tem ? `Atualizar para ${atualizacao.versao}` : `Versão ${nomeDaVersao()}`;
+  botao.title = tem ? `Instalar a versão ${atualizacao.versao} (você está na ${instalada})` : `Você está na versão ${instalada}. Clique para procurar atualização.`;
+  botao.setAttribute('aria-label', botao.title);
+}
+
+async function procurarAtualizacaoAgora() {
+  const botao = $('#botao-atualizacao');
+  if (botao.classList.contains('procurando')) return;
+  botao.classList.add('procurando');
+  $('#botao-atualizacao-texto').textContent = 'Procurando…';
+  const r = await chrome.runtime.sendMessage({ tipo: 'procurar-atualizacao' }).catch((e) => ({ ok: false, erro: String(e) }));
+  botao.classList.remove('procurando');
+  await conferirFaixaDeAtualizacao();
+  if (!r?.ok) aviso(`Não consegui conferir: ${r?.erro || 'erro desconhecido'}`, 6000);
+  else if (r.versao) location.href = 'atualizar.html';
+  else aviso(`Você já está com a versão mais nova (${chrome.runtime.getManifest().version}).`);
+}
+
+// ---------------------------------------------------------- recarga
+
+async function recarregar() {
+  estado.reunioes = await lerReunioes();
+  estado.textos = null;
+  if (estado.busca) await garantirTextos();
+  renderLista();
+  await atualizarDetalhe();
+  mostrarFaixaDaLeve();
+}
+
+let timerDeRecarga = null;
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.tipo !== 'mudou') return false;
+  clearTimeout(timerDeRecarga);
+  timerDeRecarga = setTimeout(() => recarregar().then(atualizarEspaco), 300);
+  return false;
+});
+
+chrome.storage.onChanged.addListener((mud, area) => {
+  if (area !== 'local') return;
+  if (mud.config) estado.config = { ...C.CONFIG_PADRAO, ...(mud.config.newValue || {}) };
+  if (mud.atualizacao) conferirFaixaDeAtualizacao();
+});
+
+// ------------------------------------------------------------- início
+
+let timerDaBusca = null;
+$('#busca').addEventListener('input', (e) => {
+  clearTimeout(timerDaBusca);
+  timerDaBusca = setTimeout(async () => {
+    estado.busca = e.target.value.trim();
+    if (estado.busca) await garantirTextos();
+    renderLista();
+  }, 180);
+});
+
+$('#filtro-periodo').addEventListener('change', (e) => {
+  estado.filtros.periodo = e.target.value;
+  if (e.target.value === 'datas') setTimeout(() => $('#filtro-de').focus(), 0);
+  renderLista();
+});
+$('#filtro-pessoa').addEventListener('change', (e) => {
+  estado.filtros.pessoa = e.target.value;
+  renderLista();
+});
+for (const [id, chave] of [['#filtro-de', 'de'], ['#filtro-ate', 'ate']]) {
+  $(id).addEventListener('change', (e) => {
+    estado.filtros[chave] = e.target.value;
+    renderLista();
+  });
+}
+$('#limpar-filtros').addEventListener('click', limparFiltros);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && !/input|textarea/i.test(document.activeElement?.tagName || '')) {
+    e.preventDefault();
+    $('#busca').focus();
+  }
+});
+
+// Fecha o menu "Mais" ao clicar fora dele.
+document.addEventListener('click', (e) => {
+  for (const d of document.querySelectorAll('details.mais[open]')) if (!d.contains(e.target)) d.open = false;
+});
+
+$('#abrir-ajustes').addEventListener('click', () => abrirAjustes());
+$('#form-ajustes').salvarNoPc.addEventListener('change', (e) => {
+  $('#form-ajustes').copiaCompleta.disabled = !e.target.checked;
+});
+$('#importar').addEventListener('click', () => importar());
+$('#ajustes').addEventListener('close', () => {
+  if ($('#ajustes').returnValue === 'salvar') salvarAjustes();
+});
+$('#procurar-atualizacao').addEventListener('click', () => {
+  $('#ajustes').close();
+  procurarAtualizacaoAgora();
+});
+$('#botao-atualizacao').addEventListener('click', () => {
+  if ($('#botao-atualizacao').classList.contains('tem-nova')) location.href = 'atualizar.html';
+  else procurarAtualizacaoAgora();
+});
+
+window.addEventListener('hashchange', () => {
+  const id = location.hash.slice(1);
+  if (id && id !== estado.id) selecionar(id);
+});
+
+async function iniciar() {
+  const { config } = await chrome.storage.local.get('config');
+  estado.config = { ...C.CONFIG_PADRAO, ...(config || {}) };
+  await chrome.runtime.sendMessage({ tipo: 'conferir' }).catch(() => {});
+  estado.reunioes = await lerReunioes();
+  renderLista();
+  const doLink = location.hash.slice(1);
+  const id = estado.reunioes.some((r) => r.id === doLink) ? doLink : params.has('boas-vindas') ? null : estado.reunioes[0]?.id;
+  if (id) await selecionar(id);
+  else renderBoasVindas();
+  atualizarEspaco();
+  conferirFaixaDeAtualizacao();
+  mostrarFaixaDaLeve();
+  if (params.get('atualizada')) aviso(`Gravador atualizado para a versão ${params.get('atualizada')}.`, 6000);
+}
+
+iniciar().catch((e) => {
+  console.error(e);
+  aviso(`Erro ao abrir as reuniões: ${e?.message || e}`, 10000);
+});

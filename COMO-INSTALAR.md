@@ -37,9 +37,15 @@ Clique no ícone da iBPO na barra do Chrome. Em **Minhas reuniões** você tem:
 - o nome da reunião vem do evento do Google Agenda; sem evento, ela leva o nome de quem estava ("Reunião com Ana Souza"). Clique no título para trocar;
 - o vídeo com a transcrição ao lado: clique numa fala para ir àquele momento;
 - **Copiar para resumir na I.A.**: copia a transcrição com um pedido de resumo (dores, decisões, próximos passos e pontos para a passagem de bastão). Cole no ChatGPT, Claude ou Gemini;
-- **Baixar** o vídeo ou a transcrição (.txt).
+- **Baixar** a transcrição (.txt), o vídeo leve ou o vídeo completo.
 
-Além disso, ao terminar cada reunião uma cópia vai para **Downloads › Reuniões iBPO** (vídeo `.webm`, que abre no próprio Chrome ou no VLC, e transcrição `.txt`). Dá para desligar isso nos Ajustes (engrenagem).
+Além disso, ao terminar cada reunião uma cópia vai sozinha para **Downloads › Reuniões iBPO** (vídeos `.webm`, que abrem no próprio Chrome ou no VLC, e transcrição `.txt`):
+
+- a transcrição e o **vídeo leve** ficam prontos em segundos;
+- o **vídeo completo** vai depois, em segundo plano. Se o navegador fechar ou o computador travar no meio, a cópia recomeça sozinha quando ele abrir. A tela da reunião mostra o andamento;
+- **notebook mais antigo ou lento:** em Ajustes (engrenagem), desligue **Salvar também o vídeo completo**. O leve tem o mesmo áudio e é cerca de 20 vezes menor.
+
+Dá para desligar as cópias nos Ajustes.
 
 ## Transcrever pelo áudio (opcional)
 
@@ -58,7 +64,7 @@ Esqueceu de ligar as legendas, ou a transcrição delas saiu ruim? O gravador ta
 ## Espaço no computador
 
 - Cerca de **500 MB por hora** de reunião nos primeiros 3 dias.
-- Junto com o vídeo, o gravador faz uma **versão leve** (540p, 3 quadros por segundo, cerca de 25 MB por hora, com o mesmo áudio). **Depois de 3 dias fica só ela** dentro do Chrome; a cópia em Downloads continua completa. Dá para desligar nos Ajustes ou antecipar em **Mais › Deixar só a versão leve**.
+- Junto com o vídeo, o gravador faz uma **versão leve** (540p, 3 quadros por segundo, cerca de 25 MB por hora, com o mesmo áudio). **Depois de 3 dias fica só ela** dentro do Chrome (nunca antes de a cópia do vídeo completo chegar a Downloads, se ela estiver ligada). Dá para desligar nos Ajustes ou antecipar em **Mais › Deixar só a versão leve**.
 - **Mais › Liberar espaço** apaga o vídeo de dentro do Chrome e mantém a transcrição (a cópia em Downloads continua).
 - Reuniões gravadas antes da versão 1.0.4 não têm a versão leve: **Minhas reuniões** mostra um aviso com o botão **Gerar versão leve** (ou use **Mais › Gerar versão leve** numa reunião). A conversão é feita no próprio computador, leva cerca de 2 minutos por hora de reunião e pede que a aba fique aberta.
 
@@ -75,6 +81,7 @@ Desinstalar o gravador apaga as reuniões de dentro do Chrome, mas a cópia em *
 | A transcrição ficou vazia ou em outro idioma | Abra a reunião em **Minhas reuniões**: ela diz o que aconteceu com as legendas (desligadas, botão "CC" escondido em "Mais opções", idioma). No Meet: **Configurações › Legendas** e escolha Português. Para recuperar essa reunião, use **Transcrever pelo áudio**. |
 | "O Gemini não aceitou a chave" | Copie a chave de novo no Google AI Studio e cole inteira nos Ajustes. |
 | "O limite de uso da chave foi atingido" | Espere um pouco e tente de novo, ou ative a cobrança na conta da chave. O que já foi transcrito não é cobrado de novo, se a aba continuar aberta. |
+| O download da gravação para no meio | Atualize para a versão 1.0.7: a cópia recomeça sozinha. Se aparecer "falta espaço no disco", libere espaço e clique em **Tentar de novo**. Em notebook lento, use o **vídeo leve**. |
 | Fechei a aba sem querer | A gravação vai sendo guardada a cada 4 segundos e fica salva até onde chegou. Sair da chamada e fechar a aba em seguida não corta mais o vídeo (versão 1.0.5). |
 
 ## Atualizar

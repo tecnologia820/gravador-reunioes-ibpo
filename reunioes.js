@@ -5,6 +5,7 @@
  * que a pessoa clique em "Transcrever pelo áudio" (lib/transcricao-audio.js, com a chave dela).
  */
 import './lib/comum.js';
+import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
 import { atualizacaoConfigurada } from './lib/atualizacao.js';
 import { converterParaLeve, conferirArquivo, pedacosDoArquivo, pedacosDosBlobs } from './lib/versao-leve.js';
@@ -504,13 +505,17 @@ function preencherAcoes(r) {
     botao('ia', 'Copiar para resumir na I.A.', () => copiar(C.pedidoDeResumo(r, estado.falas), 'Copiado com o pedido de resumo. Cole no ChatGPT, Claude ou Gemini.'), !temFalas),
     botao('baixar', 'Baixar transcrição', () => baixarTranscricao(r), !temFalas),
   ];
-  if (pronta && !r.semMidia) acoes.push(botao('baixar', r.modo === 'audio' ? 'Baixar áudio' : 'Baixar vídeo', () => baixarMidia(r)));
-  if (r.downloadId != null) acoes.push(botao('pasta', 'Mostrar na pasta', () => mostrarNaPasta(r)));
+  const videos = pronta ? ['leve', 'completo'].filter((parte) => copias.temFonte(r, parte)) : [];
+  for (const parte of videos) {
+    const nome = r.modo === 'audio' ? 'áudio' : 'vídeo';
+    const qual = videos.length > 1 ? ` ${parte}` : '';
+    const tamanho = C.formatarTamanho(parte === 'leve' ? r.tamanhoLeve : r.tamanho);
+    acoes.push(botao('baixar', `Baixar ${nome}${qual} (${tamanho})`, () => baixarVideo(r, parte), copias.copiaAtiva(r, parte)));
+  }
+  if (downloadPronto(r) != null) acoes.push(botao('pasta', 'Mostrar na pasta', () => mostrarNaPasta(r)));
   if (pronta) acoes.push(menuMais(r));
   ui.acoes.replaceChildren(...acoes);
-  ui.arquivo.replaceChildren(
-    ...(r.arquivoNoPc ? [el('div', { class: 'arquivo-no-pc' }, icone('certo'), `Cópia salva em Downloads/${r.arquivoNoPc}`)] : []),
-  );
+  preencherCopias(r);
 }
 
 function menuMais(r) {
@@ -797,26 +802,79 @@ async function arquivoParaTocar(r) {
   return db.arquivoLeve(r.id, r.mimeLeve);
 }
 
-async function baixarMidia(r) {
-  aviso('Montando o arquivo…', 2000);
-  const blob = await arquivoParaTocar(r);
-  if (!blob) return aviso('Não há arquivo guardado para esta reunião.');
-  const nome = `${C.nomeDeArquivo(r.titulo, r.inicio)}${r.modo === 'audio' ? ' (áudio)' : r.soLeve ? ' (versão leve)' : ''}.webm`;
-  const downloadId = await baixarBlob(blob, nome);
-  await db.atualizarReuniao(r.id, (x) => ({ ...x, downloadId, arquivoNoPc: `${C.PASTA_NO_PC}/${nome}` }));
-  Object.assign(r, { downloadId, arquivoNoPc: `${C.PASTA_NO_PC}/${nome}` });
-  preencherAcoes(r);
-  aviso('Arquivo salvo em Downloads › Reuniões iBPO.');
+// Quem copia é o background: um arquivo por vez, e a cópia que parar recomeça sozinha.
+async function baixarVideo(r, parte) {
+  const res = await chrome.runtime.sendMessage({ tipo: 'baixar-no-pc', id: r.id, parte }).catch((e) => ({ erro: String(e?.message || e) }));
+  if (!res?.ok) return aviso(`Não consegui baixar: ${res?.erro || 'erro desconhecido'}.`, 6000);
+  await recarregar();
+  aviso('Salvando em Downloads › Reuniões iBPO. Pode sair desta tela.', 5000);
+}
+
+async function cancelarCopia(r, parte) {
+  await chrome.runtime.sendMessage({ tipo: 'cancelar-copia', id: r.id, parte }).catch(() => {});
+  await recarregar();
+}
+
+function downloadPronto(r) {
+  for (const parte of ['completo', 'leve']) if (r.copias?.[parte]?.estado === 'pronta') return r.copias[parte].downloadId;
+  return r.downloadId;
 }
 
 async function mostrarNaPasta(r) {
-  const [d] = await chrome.downloads.search({ id: r.downloadId }).catch(() => []);
-  if (d && d.exists !== false && d.state === 'complete') chrome.downloads.show(r.downloadId);
+  const id = downloadPronto(r);
+  const [d] = await chrome.downloads.search({ id }).catch(() => []);
+  if (d && d.exists !== false && d.state === 'complete') chrome.downloads.show(id);
   else aviso(`O arquivo não está mais em Downloads. Use “${r.modo === 'audio' ? 'Baixar áudio' : 'Baixar vídeo'}” para salvar de novo.`, 6000);
 }
 
+// Situação das cópias em Downloads, embaixo dos botões. A porcentagem anda sem refazer a tela.
+let timerDasCopias = null;
+function preencherCopias(r) {
+  clearInterval(timerDasCopias);
+  const ui = estado.ui;
+  if (!r.copias) {
+    ui.arquivo.replaceChildren(
+      ...(r.arquivoNoPc ? [el('div', { class: 'arquivo-no-pc' }, icone('certo'), el('span', { texto: `Cópia salva em Downloads/${r.arquivoNoPc}` }))] : []),
+    );
+    return;
+  }
+  const opcoesDe = (parte) => ({ soUmVideo: !(r.tamanhoLeve > 0 && r.tamanho > 0), tamanho: C.formatarTamanho(parte === 'leve' ? r.tamanhoLeve : r.tamanho) });
+  const andando = [];
+  const linhas = [];
+  for (const parte of copias.PARTES) {
+    const c = r.copias[parte];
+    if (!c || (parte === 'transcricao' && !['falhou', 'cancelada'].includes(c.estado))) continue;
+    const texto = el('span', { texto: copias.textoDaCopia(parte, c, opcoesDe(parte)) });
+    const ativa = copias.copiaAtiva(r, parte);
+    const linha = el('div', { class: `arquivo-no-pc ${c.estado}` }, ativa ? el('span', { class: 'giro', 'aria-hidden': 'true' }) : icone(c.estado === 'pronta' ? 'certo' : 'alerta'), texto);
+    if (c.estado === 'falhou') linha.append(el('button', { type: 'button', class: 'link', onclick: () => baixarVideo(r, parte) }, 'Tentar de novo'));
+    if (ativa && parte === 'completo') linha.append(el('button', { type: 'button', class: 'link', onclick: () => cancelarCopia(r, parte) }, 'Cancelar'));
+    if (c.estado === 'baixando') andando.push({ parte, c, texto });
+    linhas.push(linha);
+  }
+  if (copias.algumaAtiva(r)) linhas.push(el('p', { class: 'copia-dica', texto: 'Pode usar o computador normalmente. Se o navegador fechar no meio, a cópia recomeça sozinha quando ele abrir.' }));
+  ui.arquivo.replaceChildren(...linhas);
+  if (!andando.length) return;
+  const medir = async () => {
+    for (const { parte, c, texto } of andando) {
+      const [d] = await chrome.downloads.search({ id: c.downloadId }).catch(() => []);
+      if (d?.state === 'in_progress' && d.totalBytes > 0) texto.textContent = copias.textoDaCopia(parte, c, { ...opcoesDe(parte), fracao: d.bytesReceived / d.totalBytes });
+    }
+  };
+  timerDasCopias = setInterval(medir, 1000);
+  medir();
+}
+
+// Tirar o vídeo daqui com a cópia no meio deixaria a pessoa sem nenhum dos dois.
+function copiaEmAndamento(r) {
+  if (!copias.algumaAtiva(r)) return false;
+  aviso('A cópia em Downloads ainda não terminou. Espere ela acabar (ou cancele) e tente de novo.', 6000);
+  return true;
+}
+
 async function liberarEspaco(r) {
-  const semCopia = !r.arquivoNoPc;
+  if (copiaEmAndamento(r)) return;
+  const semCopia = !copias.temCopia(r, 'completo') && !copias.temCopia(r, 'leve');
   const ok = await confirmar(
     'Liberar espaço?',
     `O ${r.modo === 'audio' ? 'áudio' : 'vídeo'} sai desta tela e a transcrição fica. ${
@@ -832,11 +890,12 @@ async function liberarEspaco(r) {
 }
 
 async function deixarSoALeve(r) {
-  const semCopia = !r.arquivoNoPc;
+  if (copiaEmAndamento(r)) return;
+  const semCopia = !copias.temCopia(r, 'completo');
   const ok = await confirmar(
     'Deixar só a versão leve?',
     `O vídeo completo (${C.formatarTamanho(r.tamanho)}) sai desta tela e fica a versão leve (${C.formatarTamanho(r.tamanhoLeve)}): 540p e 3 quadros por segundo, com o mesmo áudio. ${
-      semCopia ? 'Esta reunião não tem cópia em Downloads: se quiser guardar o vídeo completo, baixe antes.' : 'A cópia completa em Downloads › Reuniões iBPO continua no computador.'
+      semCopia ? 'O vídeo completo desta reunião não está em Downloads: se quiser guardá-lo, baixe antes.' : 'A cópia completa em Downloads › Reuniões iBPO continua no computador.'
     }`,
     'Deixar só a leve',
   );
@@ -1229,6 +1288,8 @@ async function abrirAjustes({ avisoDaChave = '' } = {}) {
   const f = $('#form-ajustes');
   const c = estado.config;
   f.salvarNoPc.checked = c.salvarNoPc;
+  f.copiaCompleta.checked = c.copiaCompleta !== false;
+  f.copiaCompleta.disabled = !c.salvarNoPc;
   f.soLeveDepoisDeDias.checked = c.soLeveDepoisDeDias !== false;
   f.seuNome.value = c.seuNome;
   f.avisarNoChat.checked = c.avisarNoChat;
@@ -1247,6 +1308,7 @@ async function salvarAjustes() {
   const config = {
     ...estado.config,
     salvarNoPc: f.salvarNoPc.checked,
+    copiaCompleta: f.copiaCompleta.checked,
     soLeveDepoisDeDias: f.soLeveDepoisDeDias.checked,
     seuNome: f.seuNome.value.trim(),
     avisarNoChat: f.avisarNoChat.checked,
@@ -1382,6 +1444,9 @@ document.addEventListener('click', (e) => {
 });
 
 $('#abrir-ajustes').addEventListener('click', () => abrirAjustes());
+$('#form-ajustes').salvarNoPc.addEventListener('change', (e) => {
+  $('#form-ajustes').copiaCompleta.disabled = !e.target.checked;
+});
 $('#importar').addEventListener('click', () => importar());
 $('#ajustes').addEventListener('close', () => {
   if ($('#ajustes').returnValue === 'salvar') salvarAjustes();
