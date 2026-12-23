@@ -48,11 +48,19 @@ Além disso, ao terminar cada reunião uma cópia vai sozinha para **Downloads �
 
 Dá para desligar as cópias nos Ajustes.
 
+## Reunião de um lead do CRM
+
+Você atende leads? No CRM, abra **Agendamentos › Conectar o gravador** e clique em **Conectar**. A extensão entra na sua conta sozinha, sem outra senha.
+
+- Entre na reunião **pelo link do compromisso** e clique em **Gravar**. O nome do lead aparece ao lado do botão.
+- Ao terminar, o resumo e a transcrição vão sozinhos para a ficha do lead, em **Reuniões gravadas**.
+- Conversou num link avulso? Registre o compromisso no CRM com aquele link, mesmo depois: a reunião aparece na ficha.
+
 ## A transcrição na nuvem
 
 Com a sua conta da iBPO aberta, a **transcrição e o resumo** de cada reunião nova vão para a nuvem 5 minutos depois de terminar. É o que deixa o Claude achar a reunião meses depois.
 
-- **Só você e a Matriz veem.** O vídeo não vai: continua só no seu computador, a não ser que você compartilhe.
+- **Reunião de um lead do CRM** aparece na ficha dele, para quem atende o lead. **As outras, só você e a Matriz veem.** O vídeo não vai: continua só no seu computador, a não ser que você compartilhe.
 - **Conversa particular?** Clique em **Não enviar esta reunião**, no balão que aparece quando a gravação termina ou em **Minhas reuniões**. Se já foi, o mesmo lugar mostra **Tirar da nuvem**.
 - Se você mudar o título, transcrever de novo ou refizer o resumo, a nuvem é atualizada sozinha.
 - As reuniões gravadas antes da versão 1.0.13 não vão sozinhas. Para mandar uma, abra a reunião e clique em **Enviar para a nuvem**.

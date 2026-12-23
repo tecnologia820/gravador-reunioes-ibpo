@@ -83,6 +83,15 @@ async function registrarInicio(reuniao, retomando) {
     ...(nuvem.SERVIDOR ? { nuvem: naNuvem.nuvemAoComecar() } : {}), // a que já estava sendo gravada na versão antiga não vai sozinha
   });
   avisarTelas(reuniao.id);
+  if (reuniao.codigo) lembrarLead(reuniao.id).catch(() => {}); // sem conta ou sem internet, a tela confere depois
+}
+
+/** Anota de qual lead do CRM é a reunião: o compromisso dele tem o link desta sala. */
+async function lembrarLead(id) {
+  const r = await db.lerReuniao(id);
+  const [lead] = (await nuvem.leadsDasReunioes([r])).leads;
+  if (lead) await db.atualizarReuniao(id, (x) => ({ ...x, lead }));
+  avisarTelas(id);
 }
 
 async function guardarPedaco(id, msg) {
@@ -423,7 +432,7 @@ async function guardarNaNuvem(r, conta) {
     const indo = await marcarNuvem(r.id, (n) => (n.estado === 'fora' ? n : { ...n, conta }));
     if (indo?.nuvem.escolha !== r.nuvem.escolha || indo.nuvem.estado === 'fora') return; // a pessoa apagou, ou acabou de escolher outra coisa
     await nuvem.guardarTranscricao(r, await db.lerFalas(r.id), { titulo, conta });
-    await marcarNuvem(r.id, (n) => (n.escolha !== r.nuvem.escolha ? n : { estado: 'guardada', conta, escolha: n.escolha, marca: naNuvem.marcaDoConteudo(r), em: Date.now() }));
+    await marcarNuvem(r.id, (n) => (n.escolha !== r.nuvem.escolha ? n : { estado: 'guardada', conta, escolha: n.escolha, sala: naNuvem.salaParaMandar(r), marca: naNuvem.marcaDoConteudo(r), em: Date.now() }));
   } catch (e) {
     if (e?.status === 401) return; // a sessão venceu: espera a pessoa entrar de novo
     await marcarNuvem(r.id, (n) => {
@@ -641,7 +650,7 @@ chrome.runtime.onConnect.addListener((porta) => {
       enfileirar(async () => {
         const r = await finalizar(id, { motivo: msg.motivo, duracaoMs: msg.duracaoMs, titulo: msg.titulo });
         const vaiParaANuvem = r?.nuvem?.estado === 'pendente' && Boolean(r.totalFalas || r.automatico) && Boolean(await nuvem.lerSessao());
-        responder({ tipo: 'salva', id, totalFalas: r?.totalFalas || 0, vaiParaANuvem });
+        responder({ tipo: 'salva', id, totalFalas: r?.totalFalas || 0, vaiParaANuvem, lead: r?.lead?.nome || '' });
         await salvarNoPc(id).catch((e) => console.warn('[Gravador] cópia no PC', e));
       });
     }
@@ -661,14 +670,23 @@ chrome.runtime.onConnect.addListener((porta) => {
 
 // --------------------------------------------------------- mensagens soltas
 
-// Só as páginas dos links conseguem falar com o gravador (externally_connectable, no manifest), e
-// nunca de dentro de outro site.
+// Só o endereço do CRM consegue falar com o gravador (externally_connectable, no manifest), e nunca de
+// dentro de outro site. A sessão só é emprestada às páginas das reuniões, que não têm login próprio.
+const PAGINA_DAS_REUNIOES = /^\/(reuniao\.html$|reunioes\/)/;
+const DO_CRM = {
+  'emprestar-sessao': async (_, sender) => ({ sessao: PAGINA_DAS_REUNIOES.test(new URL(sender.url).pathname) ? await nuvem.emprestarSessao().catch(() => '') : '' }),
+  situacao: async () => ({ versao: chrome.runtime.getManifest().version, conta: (await nuvem.lerSessao())?.email || '', esperando: naNuvem.esperandoConta(await db.listarReunioes()) }),
+  async entrar(msg) {
+    await nuvem.entrarPeloCrm(msg.sessao);
+    chrome.runtime.sendMessage({ tipo: 'mudou', entrou: true }).catch(() => {});
+    continuarNuvem();
+    return { ok: true };
+  },
+};
 chrome.runtime.onMessageExternal.addListener((msg, sender, responder) => {
-  if (msg?.tipo !== 'emprestar-sessao' || sender.frameId !== 0) return false;
-  nuvem.emprestarSessao().then(
-    (sessao) => responder({ sessao }),
-    () => responder({ sessao: '' }),
-  );
+  const atender = Object.hasOwn(DO_CRM, msg?.tipo ?? '') && DO_CRM[msg.tipo];
+  if (!atender || sender.frameId !== 0) return false;
+  atender(msg, sender).then(responder, (e) => responder({ erro: String(e?.message || e) }));
   return true;
 });
 
@@ -677,6 +695,13 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   if (msg.tipo === 'abrir-reunioes') {
     abrirReunioes(msg.id);
     return false;
+  }
+  if (msg.tipo === 'lead-da-sala' && msg.sala) {
+    nuvem.leadsDasReunioes([{ codigo: msg.sala, inicio: Date.now() }]).then(
+      ({ leads }) => responder({ lead: leads[0] }),
+      () => responder(null),
+    );
+    return true;
   }
   if (msg.tipo === 'conferir') {
     fecharGravacoesSoltas()

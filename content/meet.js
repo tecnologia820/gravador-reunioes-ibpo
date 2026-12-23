@@ -800,7 +800,7 @@
     const salva = n ? `Reunião salva, com ${n} ${n === 1 ? 'fala transcrita' : 'falas transcritas'}.` : 'Reunião salva.';
     const abrir = { texto: 'Abrir', acao: () => abrirReunioes(id) };
     const mostraPor = msg.vaiParaANuvem ? 25000 : 12000;
-    if (msg.vaiParaANuvem) balao('sucesso', `${salva} A transcrição vai para a nuvem da iBPO em 5 minutos; só você e a Matriz veem.`, mostraPor, { texto: 'Não enviar esta reunião', acao: () => naoEnviar(id) }, abrir);
+    if (msg.vaiParaANuvem) balao('sucesso', `${salva} A transcrição vai para ${msg.lead ? `a ficha de ${msg.lead} no CRM em 5 minutos.` : 'a nuvem da iBPO em 5 minutos; se for de um lead do CRM, aparece na ficha dele.'}`, mostraPor, { texto: 'Não enviar esta reunião', acao: () => naoEnviar(id) }, abrir);
     else balao('sucesso', salva, mostraPor, abrir);
     try {
       g.porta?.disconnect();
@@ -1000,6 +1000,8 @@
     button svg { fill: currentColor; flex: none; }
     .gravar { background: #0b63f6; color: #fff; padding: 0 14px 0 11px; font-weight: 600; }
     .gravar:hover { background: #2a77ff; }
+    .lead { display: none; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 10px 0 6px; color: #bdc1c6; }
+    .painel.com-lead[data-estado="pronto"] .lead { display: inline-block; }
     .ponto { width: 10px; height: 10px; border-radius: 50%; background: #ff5147; flex: none; }
     .gravar .ponto { box-shadow: 0 0 0 2px #fff; }
     .rec { display: inline-flex; align-items: center; gap: 8px; padding: 0 4px 0 2px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; }
@@ -1067,6 +1069,7 @@
       // Só o essencial, como o tl;dv: a logo (que arrasta) e Gravar. "Minhas reuniões" abre pelo ícone da extensão.
       (ui.alca = el('span', { class: 'marca', title: 'Gravador de Reuniões iBPO · arraste para mudar de lugar' }, 'i', el('b', { texto: 'bpo' }))),
       (ui.gravar = el('button', { class: 'gravar so-pronto', title: 'Gravar o vídeo e transcrever esta reunião', onclick: () => comecar() }, el('span', { class: 'ponto' }), 'Gravar')),
+      (ui.lead = el('span', { class: 'lead' })),
       el('span', { class: 'espera so-espera' }, el('span', { class: 'giro' }), (ui.textoEspera = el('span', { texto: 'Confirme no Chrome…' }))),
       el('span', { class: 'rec so-gravando' }, el('span', { class: 'ponto pulsa' }), (ui.tempo = el('span', { texto: '00:00' }))),
       (ui.legendas = el('button', { class: 'legendas so-gravando so-icone', onclick: () => aoClicarLegendas() }, icone('legenda', 17), (ui.textoLegendas = el('span', { hidden: true })))),
@@ -1085,6 +1088,18 @@
     prepararArrasto();
     aplicarPosicao();
     render();
+    mostrarLead();
+  }
+
+  /** O nome do lead ao lado de Gravar: o link desta sala é de um compromisso dele no CRM. Sem conta ou sem lead, nada aparece. */
+  async function mostrarLead() {
+    const sala = C.codigoDaSala(location.href);
+    const r = sala && (await chrome.runtime.sendMessage({ tipo: 'lead-da-sala', sala }).catch(() => null));
+    if (!r?.lead || !ui || sala !== C.codigoDaSala(location.href)) return;
+    ui.lead.textContent = r.lead.nome;
+    ui.lead.title = `Reunião de ${r.lead.nome}: a gravação aparece na ficha do lead no CRM`;
+    ui.painel.classList.add('com-lead');
+    aplicarPosicao();
   }
 
   function desmontar() {

@@ -871,6 +871,46 @@ mark {
   color: var(--texto-3);
 }
 
+.det-meta .lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--marca-forte);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.det-meta .lead:hover {
+  text-decoration: underline;
+}
+
+.det-meta .lead svg {
+  color: inherit;
+}
+
+.item-lead {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  color: var(--marca-forte);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.item-lead span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-lead svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
 .pessoas {
   display: flex;
   flex-wrap: wrap;

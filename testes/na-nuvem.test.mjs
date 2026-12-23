@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { depoisDeNaoIr, escolher, ESPERA_AO_TERMINAR_MS, marcaDoConteudo, nuvemAoComecar, nuvemAoTerminar, oQueFalta, proximaDaNuvem, quandoVoltar, restoDaApagada, situacaoNaNuvem } from '../lib/na-nuvem.js';
+import { depoisDeNaoIr, escolher, esperandoConta, ESPERA_AO_TERMINAR_MS, marcaDoConteudo, nuvemAoComecar, nuvemAoTerminar, oQueFalta, proximaDaNuvem, quandoVoltar, restoDaApagada, salaParaMandar, situacaoNaNuvem } from '../lib/na-nuvem.js';
 
 const AGORA = 1_800_000_000_000;
 const CONTA = 'ana@ibpo.com.br';
@@ -105,4 +105,27 @@ test('a tela sempre diz onde a transcrição está e dá a saída', () => {
   assert.match(s({ nuvem: { estado: 'fora', tirar: true, conta: 'outra@ibpo.com.br' } }).texto, /entre com a conta outra@ibpo\.com\.br/);
   assert.match(s({ nuvem: { estado: 'pendente', tentativas: 2, erro: 'sem internet' } }).texto, /ainda não foi.*sem internet/);
   assert.equal(s({ totalFalas: 0 }), null);
+});
+
+test('a tela diz quem vê: quem atende o lead também, menos na reunião guardada antes disso', () => {
+  const texto = (x) => situacaoNaNuvem(reuniao({ codigo: 'abc-defg-hij', ...x }), CONTA, AGORA).texto;
+  const lead = { id: 'd1', nome: 'Padaria do Zé', link: 'https://crm/negocios?abrir=d1' };
+  const espera = { estado: 'pendente', naoAntesDe: AGORA + 1 };
+  assert.match(texto({ nuvem: espera, lead }), /Quem atende Padaria do Zé no CRM também vê/);
+  assert.match(texto({ nuvem: espera }), /Só você e a Matriz veem\. Se for de um lead do CRM, ela aparece na ficha dele/);
+  assert.match(texto({ nuvem: espera, codigo: '', lead }), /Só você e a Matriz veem\.$/);
+  assert.match(texto({ nuvem: { estado: 'guardada', conta: CONTA, marca: 'x', sala: 'abc-defg-hij' }, lead }), /Quem atende Padaria do Zé/);
+  assert.match(texto({ nuvem: { estado: 'guardada', conta: CONTA, marca: 'x' }, lead }), /Só você e a Matriz veem\.$/);
+});
+
+test('a guardada na versão antiga nunca leva a sala, nem quando vai de novo; tirar e enviar outra vez leva', () => {
+  const antiga = { estado: 'guardada', conta: CONTA, escolha: 1, marca: 'x' };
+  assert.equal(salaParaMandar({ codigo: 'abc-defg-hij', nuvem: antiga }), '');
+  assert.equal(salaParaMandar({ codigo: 'abc-defg-hij', nuvem: { ...antiga, sala: '' } }), '');
+  assert.equal(salaParaMandar({ codigo: 'abc-defg-hij', nuvem: escolher(escolher(antiga, false), true) }), 'abc-defg-hij');
+  assert.equal(salaParaMandar({ codigo: 'abc-defg-hij', nuvem: nuvemAoComecar() }), 'abc-defg-hij');
+});
+
+test('conta quantas reuniões só esperam a pessoa abrir a conta', () => {
+  assert.equal(esperandoConta([reuniao(), reuniao({ totalFalas: 0 }), reuniao({ status: 'gravando' }), reuniao({ nuvem: { estado: 'fora' } }), reuniao({ nuvem: undefined })]), 1);
 });

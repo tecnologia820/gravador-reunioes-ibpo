@@ -11,7 +11,7 @@ import { automaticoAtivo, textoDoAutomatico } from './lib/automatico.js';
 import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
 import { atualizacaoConfigurada } from './lib/atualizacao.js';
-import { restoDaApagada, situacaoNaNuvem } from './lib/na-nuvem.js';
+import { esperandoConta, restoDaApagada, situacaoNaNuvem } from './lib/na-nuvem.js';
 import * as nuvem from './lib/nuvem.js';
 import { resumoEmBlocos, resumoEmTexto } from './lib/resumo.js';
 import { conferirChave, custoEstimado } from './lib/transcricao-audio.js';
@@ -40,6 +40,7 @@ const estado = {
   config: { ...C.CONFIG_PADRAO },
   temChave: false, // chave do Gemini nos Ajustes
   conta: '', // e-mail de quem entrou na conta da iBPO
+  noCrm: false, // a pessoa atende leads no CRM
   medidas: new Map(), // "reunião/parte" → { largura, altura } do vídeo guardado
 };
 
@@ -48,6 +49,7 @@ const estado = {
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONES = {
   video: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z',
+  lead: 'M20 6h-4V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10-2h4v2h-4zm10 15H4V8h16z',
   mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z',
   data: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14zM5 8V6h14v2z',
   relogio: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
@@ -181,7 +183,7 @@ async function garantirTextos() {
 }
 
 function textoDaBusca(r) {
-  return [r.titulo, (r.participantes || []).join(' '), estado.textos?.get(r.id) || ''].join(' ');
+  return [r.titulo, r.lead?.nome || '', (r.participantes || []).join(' '), estado.textos?.get(r.id) || ''].join(' ');
 }
 
 function trechoDaBusca(r) {
@@ -221,6 +223,7 @@ function itemDaLista(r) {
     { class: 'item', 'aria-current': String(r.id === estado.id), onclick: () => selecionar(r.id) },
     el('div', { class: 'item-topo' }, el('span', { class: 'item-titulo', texto: r.titulo, title: r.titulo }), chip),
     el('div', { class: 'item-meta' }, icone(r.modo === 'audio' ? 'mic' : 'video'), partes.join(' · ')),
+    r.lead && el('div', { class: 'item-lead', title: 'Lead no CRM' }, icone('lead'), el('span', { texto: r.lead.nome })),
   );
   if (estado.busca) {
     const trecho = trechoDaBusca(r);
@@ -380,7 +383,7 @@ function renderBoasVindas() {
         { class: 'boas-vindas' },
         el('h2', { texto: 'Grave e transcreva suas reuniões do Meet' }),
         el('p', { texto: 'O vídeo e a transcrição ficam salvos neste computador, com uma cópia em Downloads › Reuniões iBPO.' }),
-        nuvem.SERVIDOR && el('p', { texto: 'Com a sua conta da iBPO aberta, a transcrição e o resumo também vão para a nuvem, para o Claude achar a reunião depois. Só você e a Matriz veem, o vídeo não vai, e dá para não enviar uma reunião.' }),
+        nuvem.SERVIDOR && el('p', { texto: 'Com a sua conta da iBPO aberta, a transcrição e o resumo também vão para a nuvem, para o Claude achar a reunião depois. Reunião de um lead do CRM aparece na ficha dele; as outras, só você e a Matriz veem. O vídeo não vai, e dá para não enviar uma reunião.' }),
         nuvem.SERVIDOR && !estado.conta && el('p', {}, el('button', { type: 'button', class: 'botao', onclick: entrarNaConta }, icone('nuvem'), 'Entrar na conta da iBPO')),
         el(
           'ol',
@@ -482,10 +485,19 @@ function preencherCabecalho(r) {
   } else {
     meta.push(el('span', {}, icone(r.modo === 'audio' ? 'mic' : 'video'), r.modo === 'audio' ? 'Só áudio' : 'Vídeo e áudio'));
   }
+  const comLead = leadDaReuniao(r);
+  if (comLead) meta.push(comLead);
   ui.meta.replaceChildren(...meta);
   ui.pessoas.replaceChildren(
     ...(r.participantes || []).map((p) => el('span', { class: `pessoa cor-${C.corDaPessoa(p)}` }, el('span', { class: 'avatar', texto: C.iniciais(p) }), p)),
   );
+}
+
+/** O lead do CRM, com o link da ficha. Para quem atende leads, também avisa quando a reunião não é de nenhum. */
+function leadDaReuniao(r) {
+  if (r.lead) return el('a', { class: 'lead', href: r.lead.link, target: '_blank', rel: 'noreferrer', title: 'Abrir a ficha do lead no CRM' }, icone('lead'), r.lead.nome);
+  if (!estado.noCrm || !r.codigo) return null;
+  return el('span', { title: `Nenhum compromisso do CRM tem o link desta reunião. Registre o compromisso com meet.google.com/${r.codigo} e ela aparece na ficha do lead.` }, icone('lead'), 'Sem lead no CRM');
 }
 
 function preencherFaixas(r) {
@@ -1208,8 +1220,8 @@ function campoDaSenha(nova) {
 
 /** O que passa a acontecer com a conta aberta, dito antes de a pessoa entrar. */
 function textoDaConta() {
-  const esperando = estado.reunioes.filter((r) => r.nuvem?.estado === 'pendente' && r.status === 'pronta' && (r.totalFalas > 0 || r.resumo)).length;
-  return `Com a conta aberta, a transcrição e o resumo das suas reuniões vão para a nuvem ao terminar, para o Claude achar depois. O vídeo só vai se você compartilhar. Só você e a Matriz veem.${
+  const esperando = esperandoConta(estado.reunioes);
+  return `Com a conta aberta, a transcrição e o resumo das suas reuniões vão para a nuvem ao terminar, para o Claude achar depois. O vídeo só vai se você compartilhar. Reunião de um lead do CRM aparece na ficha dele; as outras, só você e a Matriz veem.${
     esperando ? ` ${plural(esperando, 'reunião já gravada está esperando e vai', 'reuniões já gravadas estão esperando e vão')} quando você entrar.` : ''
   }`;
 }
@@ -1230,6 +1242,7 @@ function pedirConta(depois, nova = false) {
         try {
           await nuvem.entrar(Object.fromEntries(new FormData(form)), { nova });
           conferirNuvem(); // o que estava esperando a conta vai agora
+          conferirLeads();
           if (d.open) await depois(); // fechou a janela no meio: a conta fica guardada para a próxima
         } catch (x) {
           erro.textContent = `${x.message[0].toUpperCase()}${x.message.slice(1)}.`;
@@ -1239,6 +1252,7 @@ function pedirConta(depois, nova = false) {
     },
     el('h2', { id: 'compartilhar-titulo', texto: nova ? 'Criar a sua conta' : 'Entre na sua conta da iBPO' }),
     el('p', { class: 'pequeno', texto: textoDaConta() }),
+    el('p', { class: 'pequeno' }, 'Atende leads no CRM? ', el('a', { class: 'link', href: nuvem.CONECTAR_NO_CRM, target: '_blank', rel: 'noreferrer' }, 'Entrar pelo CRM'), ', sem outra senha.'),
     nova && campo('Seu nome', { name: 'nome', autocomplete: 'name', maxlength: 80 }),
     campo('E-mail da iBPO', { name: 'email', type: 'email', autocomplete: 'username' }),
     campoDaSenha(nova),
@@ -1247,6 +1261,7 @@ function pedirConta(depois, nova = false) {
     el('p', { class: 'pequeno' }, el('button', { type: 'button', class: 'link', onclick: () => pedirConta(depois, !nova) }, nova ? 'Já tenho conta' : 'Primeira vez? Criar conta')),
     el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'botao botao-claro', onclick: () => d.close() }, 'Cancelar'), enviar),
   );
+  form.aoEntrar = depois;
   d.replaceChildren(form);
   if (!d.open) d.showModal();
   form.querySelector('input').focus();
@@ -1762,9 +1777,30 @@ async function recarregar() {
   mostrarFaixaDaLeve();
 }
 
+/** A pessoa conectou pela página do CRM, noutra aba: a janela que pedia a conta segue sozinha. */
+async function entrouPeloCrm() {
+  await $('#compartilhar[open] form')?.aoEntrar?.();
+  await conferirLeads();
+}
+
+/** De qual lead do CRM é cada reunião. Fica anotado nela, para aparecer também sem internet. */
+async function conferirLeads() {
+  const reunioes = estado.reunioes.filter((r) => r.codigo).slice(0, 200);
+  if (!nuvem.SERVIDOR || !(await nuvem.lerSessao()) || !reunioes.length) return;
+  const res = await nuvem.leadsDasReunioes(reunioes).catch(() => null);
+  if (!res) return;
+  estado.noCrm = res.noCrm;
+  for (const [i, r] of reunioes.entries()) {
+    const lead = res.leads[i];
+    if (JSON.stringify(lead) !== JSON.stringify(r.lead || null)) await db.atualizarReuniao(r.id, ({ lead: _, ...x }) => (lead ? { ...x, lead } : x));
+  }
+  await recarregar();
+}
+
 let timerDeRecarga = null;
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.tipo !== 'mudou') return false;
+  if (msg.entrou) entrouPeloCrm();
   clearTimeout(timerDeRecarga);
   timerDeRecarga = setTimeout(() => recarregar().then(atualizarEspaco), 300);
   return false;
@@ -1850,8 +1886,8 @@ window.addEventListener('hashchange', () => {
   if (id && id !== estado.id) selecionar(id);
 });
 
-// Uma vez só, para quem já usava o gravador: a transcrição passou a ir sozinha para a nuvem (1.0.13).
-const NOVIDADE = 'novidadeDaNuvemVista';
+// Uma vez só, para quem já usava o gravador: a reunião de um lead aparece na ficha dele (1.0.14).
+const NOVIDADE = 'novidadeDoLeadVista';
 async function mostrarNovidade() {
   if (!nuvem.SERVIDOR || (await chrome.storage.local.get(NOVIDADE))[NOVIDADE]) return;
   const vista = () => chrome.storage.local.set({ [NOVIDADE]: true });
@@ -1876,6 +1912,7 @@ async function iniciar() {
   conferirFaixaDeAtualizacao();
   mostrarFaixaDaLeve();
   mostrarNovidade();
+  conferirLeads();
   if (params.get('atualizada')) aviso(`Gravador atualizado para a versão ${params.get('atualizada')}.`, 6000);
 }
 
