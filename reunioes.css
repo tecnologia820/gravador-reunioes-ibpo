@@ -1603,6 +1603,43 @@ legend {
   resize: vertical;
 }
 
+/* A senha com o olho de mostrar e esconder (o do Edge some, para não ficarem dois). */
+.com-olho {
+  position: relative;
+  display: grid;
+}
+
+.com-olho input {
+  padding-right: 46px;
+}
+
+.com-olho input::-ms-reveal {
+  display: none;
+}
+
+.olho {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--texto-2);
+  cursor: pointer;
+}
+
+.olho:hover {
+  color: var(--texto);
+}
+
+.olho svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
 .campo small {
   color: var(--texto-2);
   font-size: 12px;

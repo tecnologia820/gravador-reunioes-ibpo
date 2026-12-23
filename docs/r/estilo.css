@@ -106,6 +106,13 @@ a.link { text-decoration: none; }
 .entrar { display: grid; gap: 14px; max-width: 340px; margin: 0 auto; text-align: left; }
 .entrar label { display: grid; gap: 5px; font-weight: 600; font-size: 14px; }
 .entrar input { width: 100%; padding: 10px 12px; border: 1px solid var(--borda); border-radius: 10px; background: var(--superficie); font-weight: 400; font-size: 16px; }
+/* A senha com o olho de mostrar e esconder (o do Edge some, para não ficarem dois). */
+.com-olho { position: relative; display: grid; }
+.com-olho input { padding-right: 46px; }
+.com-olho input::-ms-reveal { display: none; }
+.olho { position: absolute; inset: 0 0 0 auto; display: grid; place-items: center; width: 44px; padding: 0; border: 0; background: none; color: var(--texto-2); cursor: pointer; }
+.olho:hover { color: var(--texto); }
+.olho svg { width: 20px; height: 20px; fill: currentColor; }
 .entrar small { color: var(--texto-2); font-weight: 400; }
 .recado .erro { margin: 0; color: var(--perigo); font-size: 14px; }
 .entrar .erro:empty { display: none; }

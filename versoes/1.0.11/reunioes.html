@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Minhas reuniões · iBPO</title>
+    <link rel="icon" href="icons/icone-32.png" />
+    <link rel="stylesheet" href="reunioes.css" />
+  </head>
+  <body>
+    <header class="topo">
+      <div class="topo-marca">
+        <img src="img/logo-ibpo.png" alt="iBPO" class="logo" />
+        <span class="topo-divisor" aria-hidden="true"></span>
+        <div>
+          <h1>Minhas reuniões</h1>
+          <p>Gravações e transcrições salvas neste computador</p>
+        </div>
+      </div>
+      <label class="busca">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" /></svg>
+        <input id="busca" type="search" placeholder="Buscar em títulos, pessoas e falas" autocomplete="off" />
+      </label>
+      <div class="topo-acoes">
+        <span id="espaco" class="espaco" title="Espaço usado pelas gravações neste computador"></span>
+        <button id="botao-atualizacao" type="button" class="botao-versao" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z" /></svg>
+          <span id="botao-atualizacao-texto"></span>
+        </button>
+        <button id="abrir-ajustes" class="botao-icone" title="Ajustes" aria-label="Ajustes">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94a7.07 7.07 0 0 0 .05-.94 7.07 7.07 0 0 0-.05-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54A.48.48 0 0 0 13.92 2h-3.84a.48.48 0 0 0-.47.41l-.36 2.54a7.37 7.37 0 0 0-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.73 8.47a.48.48 0 0 0 .12.61l2.03 1.58a7.6 7.6 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.47.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7.37 7.37 0 0 0 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61zM12 15.6A3.6 3.6 0 1 1 15.6 12 3.6 3.6 0 0 1 12 15.6z" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="faixa-atualizacao" class="faixa-atualizacao" hidden>
+      <span id="texto-atualizacao"></span>
+      <a href="atualizar.html" class="botao botao-claro">Atualizar agora</a>
+    </div>
+
+    <!-- Tarefas longas (versão leve das reuniões antigas, importar): o que está acontecendo e o progresso. -->
+    <div id="faixa-tarefa" class="faixa-tarefa" role="status" hidden>
+      <div class="faixa-tarefa-texto">
+        <strong id="tarefa-titulo"></strong>
+        <span id="tarefa-detalhe"></span>
+        <div class="faixa-tarefa-barra" id="tarefa-barra" hidden><span id="tarefa-progresso"></span></div>
+      </div>
+      <div class="faixa-tarefa-botoes">
+        <button type="button" id="tarefa-sim" class="botao botao-primario"></button>
+        <button type="button" id="tarefa-nao" class="botao"></button>
+      </div>
+    </div>
+
+    <main class="corpo">
+      <aside class="coluna-lista" aria-label="Reuniões gravadas">
+        <div class="filtros" role="group" aria-label="Filtrar reuniões">
+          <div class="filtros-linha">
+            <label class="filtro">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14z" /></svg>
+              <select id="filtro-periodo" aria-label="Período">
+                <option value="">Qualquer data</option>
+                <option value="hoje">Hoje</option>
+                <option value="7dias">Últimos 7 dias</option>
+                <option value="mes">Este mês</option>
+                <option value="mes-passado">Mês passado</option>
+                <option value="datas">Entre datas…</option>
+              </select>
+            </label>
+            <label class="filtro">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" /></svg>
+              <select id="filtro-pessoa" aria-label="Pessoa">
+                <option value="">Todas as pessoas</option>
+              </select>
+            </label>
+          </div>
+          <div class="filtros-datas" id="filtro-datas" hidden>
+            <label>De <input type="date" id="filtro-de" /></label>
+            <label>até <input type="date" id="filtro-ate" /></label>
+          </div>
+          <div class="filtros-resumo" id="filtros-resumo" hidden>
+            <span id="filtros-contagem"></span>
+            <button type="button" id="limpar-filtros" class="link">Limpar filtros</button>
+          </div>
+        </div>
+        <div class="lista" id="lista"></div>
+        <div class="lista-rodape">
+          <button type="button" id="importar" class="botao-importar" title="Traz de volta as reuniões da pasta Downloads › Reuniões iBPO (vídeo e transcrição)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z" /></svg>
+            Importar reuniões salvas no computador
+          </button>
+          <input type="file" id="importar-arquivos" multiple accept=".webm,.txt" hidden />
+        </div>
+      </aside>
+      <section class="detalhe" id="detalhe" aria-live="polite"></section>
+    </main>
+
+    <dialog id="ajustes" class="dialogo">
+      <form method="dialog" id="form-ajustes">
+        <h2>Ajustes</h2>
+        <label class="opcao"
+          ><input type="checkbox" name="salvarNoPc" />
+          <span><strong>Salvar uma cópia em Downloads › Reuniões iBPO ao terminar</strong><small>A transcrição e o vídeo leve ficam prontos em segundos.</small></span></label
+        >
+        <label class="opcao"
+          ><input type="checkbox" name="copiaCompleta" />
+          <span
+            ><strong>Salvar também o vídeo completo</strong
+            ><small>Cerca de 500 MB por hora de reunião. Em computador mais antigo, desligue: o leve tem o mesmo áudio e é cerca de 20 vezes menor.</small></span
+          ></label
+        >
+        <label class="opcao"
+          ><input type="checkbox" name="soLeveDepoisDeDias" />
+          <span
+            ><strong>Depois de 3 dias, guardar aqui só a versão leve do vídeo</strong
+            ><small>540p e 3 quadros por segundo, cerca de 20 vezes menor, com o mesmo áudio. O vídeo completo que já está em Downloads continua lá.</small></span
+          ></label
+        >
+        <label class="campo"
+          ><span>Seu nome nas transcrições</span>
+          <input name="seuNome" type="text" maxlength="60" placeholder="O Meet mostra “Você” nas suas falas" />
+        </label>
+        <label class="campo"
+          ><span>Chave do Gemini, para transcrever pelo áudio e resumir (opcional)</span>
+          <input name="chaveDoGemini" class="segredo" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Cole aqui a chave criada no Google AI Studio" aria-describedby="aviso-da-chave" />
+          <strong id="aviso-da-chave" class="aviso-da-chave" role="alert" hidden></strong>
+          <small
+            >Transcreve mesmo sem as legendas do Meet. O áudio da reunião vai para o Google. Com a cobrança ativa na conta da chave, custa cerca de US$ 0,25 por hora e o Google
+            não usa o áudio para treinar; na chave gratuita, ele pode usar. A chave fica só neste computador.
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Criar a chave</a></small
+          >
+        </label>
+        <label class="opcao"
+          ><input type="checkbox" name="automatico" />
+          <span
+            ><strong>Com a chave, transcrever e resumir sozinho ao terminar cada reunião</strong
+            ><small>O áudio de toda reunião gravada vai para o Google. Desligue para escolher reunião por reunião.</small></span
+          ></label
+        >
+        <label class="opcao"
+          ><input type="checkbox" name="avisarNoChat" />
+          <span><strong>Avisar no chat da reunião ao começar a gravar</strong><small>Por transparência com os participantes (LGPD).</small></span></label
+        >
+        <label class="campo"><span>Texto do aviso</span><textarea name="textoDoAviso" rows="2" maxlength="300"></textarea></label>
+        <div class="ajustes-rodape">
+          <div class="versao">
+            <span id="versao"></span>
+            <button type="button" id="procurar-atualizacao" class="botao-link" hidden>Procurar atualização</button>
+          </div>
+          <div class="botoes">
+            <button value="cancelar" class="botao botao-claro">Cancelar</button>
+            <button value="salvar" class="botao botao-primario" id="salvar-ajustes">Salvar</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="confirmar" class="dialogo dialogo-pequeno">
+      <form method="dialog">
+        <h2 id="confirmar-titulo"></h2>
+        <p id="confirmar-texto"></p>
+        <div class="botoes">
+          <button value="nao" class="botao botao-claro">Cancelar</button>
+          <button value="sim" class="botao botao-perigo" id="confirmar-sim"></button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="compartilhar" class="dialogo dialogo-pequeno" aria-labelledby="compartilhar-titulo"></dialog>
+
+    <div id="aviso" class="aviso" role="status" hidden></div>
+
+    <script type="module" src="reunioes.js"></script>
+  </body>
+</html>

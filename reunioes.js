@@ -60,6 +60,8 @@ const ICONES = {
   dica: 'M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z',
   link: 'M3.9 12A3.1 3.1 0 0 1 7 8.9h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z',
   importar: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
+  ver: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  naoVer: 'M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3z',
 };
 
 function icone(nome) {
@@ -1067,6 +1069,23 @@ async function trocarDeConta(r) {
   await abrirCompartilhar(r);
 }
 
+/** O campo da senha, com o olho que mostra e esconde o que foi digitado. */
+function campoDaSenha(nova) {
+  const senha = el('input', { name: 'senha', type: 'password', required: true, 'aria-label': 'Senha', autocomplete: nova ? 'new-password' : 'current-password', minlength: nova && 8, spellcheck: 'false', autocapitalize: 'none' });
+  // Sem o preventDefault, o clique tiraria o cursor de dentro do campo.
+  const olho = el('button', { type: 'button', class: 'olho', onmousedown: (e) => e.preventDefault(), onclick: () => mostrar(senha.type === 'password') });
+  const mostrar = (sim) => {
+    const { selectionStart, selectionEnd } = senha;
+    senha.type = sim ? 'text' : 'password';
+    senha.setSelectionRange(selectionStart, selectionEnd);
+    olho.title = sim ? 'Esconder a senha' : 'Mostrar a senha';
+    olho.setAttribute('aria-label', olho.title);
+    olho.replaceChildren(icone(sim ? 'naoVer' : 'ver'));
+  };
+  mostrar(false);
+  return el('label', { class: 'campo' }, el('span', { texto: 'Senha' }), el('span', { class: 'com-olho' }, senha, olho), nova && el('small', { texto: 'Pelo menos 8 letras ou números.' }));
+}
+
 /** O formulário de entrar ou criar a conta, na mesma janela. `depois` roda quando a pessoa entra. */
 function pedirConta(depois, nova = false) {
   const d = $('#compartilhar');
@@ -1092,7 +1111,7 @@ function pedirConta(depois, nova = false) {
     el('h2', { id: 'compartilhar-titulo', texto: nova ? 'Criar a sua conta' : 'Entre para compartilhar' }),
     nova && campo('Seu nome', { name: 'nome', autocomplete: 'name', maxlength: 80 }),
     campo('E-mail da iBPO', { name: 'email', type: 'email', autocomplete: 'username' }),
-    campo('Senha', { name: 'senha', type: 'password', autocomplete: nova ? 'new-password' : 'current-password', minlength: nova && 8 }, nova && 'Pelo menos 8 letras ou números.'),
+    campoDaSenha(nova),
     nova && campo('Código da equipe', { name: 'codigo', autocomplete: 'off' }, 'É pedido só agora. A Matriz tem o código.'),
     erro,
     el('p', { class: 'pequeno' }, el('button', { type: 'button', class: 'link', onclick: () => pedirConta(depois, !nova) }, nova ? 'Já tenho conta' : 'Primeira vez? Criar conta')),
