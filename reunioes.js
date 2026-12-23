@@ -993,7 +993,7 @@ async function apagar(r) {
     try {
       await nuvem.desligarLink(r.id);
     } catch (e) {
-      const mesmoAssim = await confirmar('O link continua ligado', `Não consegui desligar o link: ${e.message}. Se apagar agora, quem tem o link ainda abre a reunião, e só dá para desligar em ${nuvem.SERVIDOR.replace('https://', '')}, entrando com a mesma conta.`, 'Apagar mesmo assim');
+      const mesmoAssim = await confirmar('O link continua ligado', `Não consegui desligar o link: ${e.message}. Se apagar agora, quem tem o link ainda abre a reunião, e só dá para desligar abrindo o link e entrando com a mesma conta.`, 'Apagar mesmo assim');
       if (!mesmoAssim) return;
     }
   }
@@ -1025,11 +1025,12 @@ async function abrirCompartilhar(antes) {
   }
   const r = { ...antes, compartilhada: c };
   const sessao = await nuvem.lerSessao();
+  if (!sessao) return pedirConta(() => abrirCompartilhar(r));
   const fechar = () => d.close();
   const escolha = (valor, titulo, texto) =>
     el('label', { class: 'opcao' }, el('input', { type: 'radio', name: 'acesso', value: valor, checked: (c?.acesso || 'ibpo') === valor }), el('span', {}, el('strong', { texto: titulo }), el('small', { texto })));
   const quem = [
-    escolha('ibpo', 'Só quem é da iBPO', 'A pessoa entra com o Google da iBPO para ver.'),
+    escolha('ibpo', 'Só quem é da iBPO', 'A pessoa entra com a conta dela da iBPO para ver.'),
     escolha('link', 'Qualquer pessoa com o link', 'Serve para o cliente. Quem recebe o link pode repassar.'),
   ];
   const acessoMarcado = () => d.querySelector('input[name=acesso]:checked').value;
@@ -1049,9 +1050,7 @@ async function abrirCompartilhar(antes) {
   if (c && nuvem.mudouDepoisDeEnviar(r)) {
     partes.push(el('p', { class: 'pequeno' }, 'O título, a transcrição ou o resumo mudou depois do envio. ', el('button', { type: 'button', class: 'link', onclick: () => (fechar(), enviarReuniao(r, acessoMarcado())) }, 'Atualizar o link')));
   }
-  if (sessao) {
-    partes.push(el('p', { class: 'pequeno conta-da-nuvem' }, el('span', { texto: `Conta: ${sessao.email}` }), el('button', { type: 'button', class: 'link', onclick: () => (fechar(), trocarDeConta(r)) }, 'Trocar de conta')));
-  }
+  partes.push(el('p', { class: 'pequeno conta-da-nuvem' }, el('span', { texto: `Conta: ${sessao.email}` }), el('button', { type: 'button', class: 'link', onclick: () => trocarDeConta(r) }, 'Trocar de conta')));
   partes.push(
     c
       ? el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'botao botao-claro perigo', onclick: () => (fechar(), desligarLink(r)) }, 'Desligar o link'), claro('Fechar', fechar))
@@ -1064,21 +1063,48 @@ async function abrirCompartilhar(antes) {
 }
 
 async function trocarDeConta(r) {
-  try {
-    await nuvem.sair();
-    await nuvem.entrar();
-  } catch (e) {
-    aviso(`Não troquei de conta: ${e.message}.`, 9000);
-  }
+  await nuvem.sair();
   await abrirCompartilhar(r);
 }
 
+/** O formulário de entrar ou criar a conta, na mesma janela. `depois` roda quando a pessoa entra. */
+function pedirConta(depois, nova = false) {
+  const d = $('#compartilhar');
+  const campo = (rotulo, props, ajuda) => el('label', { class: 'campo' }, el('span', { texto: rotulo }), el('input', { required: true, ...props }), ajuda && el('small', { texto: ajuda }));
+  const erro = el('p', { class: 'pequeno perigo', role: 'alert' });
+  const enviar = el('button', { class: 'botao botao-primario' }, nova ? 'Criar conta' : 'Entrar');
+  const form = el(
+    'form',
+    {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        enviar.disabled = true;
+        erro.textContent = '';
+        try {
+          await nuvem.entrar(Object.fromEntries(new FormData(form)), { nova });
+          if (d.open) await depois(); // fechou a janela no meio: a conta fica guardada para a próxima
+        } catch (x) {
+          erro.textContent = `${x.message[0].toUpperCase()}${x.message.slice(1)}.`;
+          enviar.disabled = false;
+        }
+      },
+    },
+    el('h2', { id: 'compartilhar-titulo', texto: nova ? 'Criar a sua conta' : 'Entre para compartilhar' }),
+    nova && campo('Seu nome', { name: 'nome', autocomplete: 'name', maxlength: 80 }),
+    campo('E-mail da iBPO', { name: 'email', type: 'email', autocomplete: 'username' }),
+    campo('Senha', { name: 'senha', type: 'password', autocomplete: nova ? 'new-password' : 'current-password', minlength: nova && 8 }, nova && 'Pelo menos 8 letras ou números.'),
+    nova && campo('Código da equipe', { name: 'codigo', autocomplete: 'off' }, 'É pedido só agora. A Matriz tem o código.'),
+    erro,
+    el('p', { class: 'pequeno' }, el('button', { type: 'button', class: 'link', onclick: () => pedirConta(depois, !nova) }, nova ? 'Já tenho conta' : 'Primeira vez? Criar conta')),
+    el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'botao botao-claro', onclick: () => d.close() }, 'Cancelar'), enviar),
+  );
+  d.replaceChildren(form);
+  if (!d.open) d.showModal();
+  form.querySelector('input').focus();
+}
+
 async function enviarReuniao(r, acesso) {
-  try {
-    if (!(await nuvem.lerSessao())) await nuvem.entrar(); // antes da faixa de progresso: abre uma janela
-  } catch (e) {
-    return aviso(`Não compartilhei: ${e.message}.`, 9000);
-  }
+  if (!(await nuvem.lerSessao())) return pedirConta(() => ($('#compartilhar').close(), enviarReuniao(r, acesso)));
   const res = await executarTarefa([r.id], {
     titulo: 'Compartilhando',
     nome: () => r.titulo,
@@ -1099,7 +1125,10 @@ async function enviarReuniao(r, acesso) {
     if (nova?.id === r.id) await abrirCompartilhar(nova);
     aviso(r.compartilhada ? 'Link atualizado.' : 'Link pronto.');
   } else if (res.cancelado) aviso('Parado. A reunião não foi compartilhada.');
-  else if (res.falhas.length) aviso(`Não compartilhei: ${res.falhas[0].erro}.`, 9000);
+  else if (res.falhas.length) {
+    aviso(`Não compartilhei: ${res.falhas[0].erro}.`, 9000);
+    if (!(await nuvem.lerSessao())) await abrirCompartilhar(r); // a sessão venceu: já abre o formulário
+  }
 }
 
 async function trocarAcesso(r, acesso, form) {
@@ -1117,6 +1146,7 @@ async function trocarAcesso(r, acesso, form) {
     const valendo = (await db.lerReuniao(r.id))?.compartilhada?.acesso;
     for (const x of campos) x.checked = x.value === valendo;
     aviso(`Não mudou: ${e.message}.`, 9000);
+    if (e.status === 401) return abrirCompartilhar(r);
   }
   for (const x of campos) x.disabled = false;
 }
@@ -1129,6 +1159,7 @@ async function desligarLink(r) {
     aviso('Link desligado.');
   } catch (e) {
     aviso(`Não desliguei: ${e.message}.`, 9000);
+    if (e.status === 401) return pedirConta(() => ($('#compartilhar').close(), desligarLink(r)));
   }
   await recarregar();
 }

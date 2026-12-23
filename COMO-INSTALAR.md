@@ -48,6 +48,16 @@ Além disso, ao terminar cada reunião uma cópia vai sozinha para **Downloads �
 
 Dá para desligar as cópias nos Ajustes.
 
+## Compartilhar uma reunião por link
+
+Em **Minhas reuniões**, abra a reunião e clique em **Compartilhar**. Na primeira vez, crie a sua conta com o e-mail da iBPO, uma senha e o **código da equipe** (peça para a Matriz; ele só é pedido essa vez).
+
+- **Só quem é da iBPO**: quem abrir o link entra com a conta dele da iBPO.
+- **Qualquer pessoa com o link**: serve para o cliente, que vê sem conta. Quem recebe o link pode repassar.
+- Vão o vídeo leve, a transcrição e o resumo. Só a reunião que você escolher sai do seu computador.
+- **Desligar o link** apaga tudo do servidor. A gravação continua no seu computador.
+- Esqueceu a senha? Peça para a Matriz.
+
 ## Transcrever e resumir sozinho, com o Gemini (opcional)
 
 Com uma chave do Gemini, do Google, o gravador ouve cada reunião quando ela termina, transcreve melhor do que as legendas e escreve o resumo. Cada pessoa usa a sua própria chave, que fica só no computador dela.

@@ -1,17 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dadosDaPagina, lerVoltaDoLogin, mudouDepoisDeEnviar } from '../lib/nuvem.js';
-
-const volta = (p) => `https://x.chromiumapp.org/#${new URLSearchParams(p)}`;
-const codigo = 'a'.repeat(43);
-
-test('volta do login: só a que esta tela pediu', () => {
-  assert.equal(lerVoltaDoLogin(volta({ sessao: codigo, estado: 'e1' }), 'e1'), codigo);
-  assert.throws(() => lerVoltaDoLogin(volta({ sessao: codigo, estado: 'outro' }), 'e1'), /não terminou/);
-  assert.throws(() => lerVoltaDoLogin(volta({ sessao: 'curto', estado: 'e1' }), 'e1'), /não terminou/);
-  assert.throws(() => lerVoltaDoLogin(volta({ erro: 'sem-acesso', estado: 'e1' }), 'e1'), /não tem acesso/);
-  assert.throws(() => lerVoltaDoLogin(undefined, 'e1'), /não terminou/);
-});
+import { dadosDaPagina, mudouDepoisDeEnviar } from '../lib/nuvem.js';
 
 test('a página recebe só as falas e o resumo, com “Você” trocado pelo nome', () => {
   const r = { id: 'x', url: 'https://meet.google.com/abc', resumo: { contexto: 'C', dores: ['d'], decisoes: [], proximosPassos: [], atencao: [] } };
