@@ -3,77 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://obfoufqityflqtevtftz.supabase.co; media-src https://obfoufqityflqtevtftz.supabase.co; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; base-uri 'none'; form-action 'none'" />
     <meta name="robots" content="noindex, nofollow" />
     <title>Reunião · iBPO</title>
-    <link rel="icon" href="../icone-32.png" />
-    <link rel="stylesheet" href="estilo.css" />
-    <script type="module" src="ver.js"></script>
+    <script src="mudou.js"></script>
   </head>
   <body>
-    <header class="topo">
-      <img src="../logo-ibpo.png" alt="iBPO" height="32" />
-      <div class="conta">
-        <span id="conta-email"></span>
-        <a id="meus" class="link" href="meus.html" hidden>Meus links</a>
-        <button id="sair" type="button" class="link" hidden>Sair</button>
-        <button id="entrar-topo" type="button" class="link" hidden>Entrar</button>
-      </div>
-    </header>
-
-    <main id="recado" class="recado">
-      <h1 id="recado-titulo">Abrindo a reunião…</h1>
-      <p id="recado-texto"></p>
-      <form id="entrar" class="entrar" hidden>
-        <label class="so-na-nova" hidden>Seu nome<input name="nome" autocomplete="name" maxlength="80" /></label>
-        <label>E-mail da iBPO<input name="email" type="email" autocomplete="username" required /></label>
-        <label>Senha<input name="senha" type="password" autocomplete="current-password" required /></label>
-        <label class="so-na-nova" hidden>Código da equipe<input name="codigo" autocomplete="off" /><small>É pedido só agora. Peça para quem mandou o link ou para a Matriz.</small></label>
-        <p class="erro" role="alert"></p>
-        <button name="enviar" class="botao forte">Entrar</button>
-        <button name="trocar" type="button" class="link">Primeira vez aqui? Criar conta</button>
-      </form>
-      <button id="de-novo" type="button" class="botao" hidden>Tentar de novo</button>
-      <noscript>Para ver a reunião, ligue o JavaScript neste navegador.</noscript>
-    </main>
-
-    <main id="reuniao" class="reuniao" hidden>
-      <div class="cabeca">
-        <h1 id="titulo"></h1>
-        <p id="sobre"></p>
-      </div>
-      <section id="do-dono" class="do-dono" aria-label="Quem pode ver" hidden>
-        <label for="acesso">Quem pode ver</label>
-        <select id="acesso">
-          <option value="ibpo">Só quem é da iBPO</option>
-          <option value="link">Qualquer pessoa com o link</option>
-        </select>
-        <button id="desligar" type="button" class="link perigo">Desligar este link</button>
-      </section>
-      <div class="colunas">
-        <div class="esquerda">
-          <div id="midia"></div>
-          <section id="resumo" class="cartao" aria-label="Resumo" hidden></section>
-        </div>
-        <section class="cartao transcricao" aria-label="Transcrição">
-          <div class="cartao-topo">
-            <h2>Transcrição</h2>
-            <button id="copiar" type="button" class="link">Copiar</button>
-          </div>
-          <input id="busca" type="search" placeholder="Buscar nas falas" aria-label="Buscar nas falas" />
-          <ol id="falas"></ol>
-        </section>
-      </div>
-    </main>
-
-    <dialog id="confirmar">
-      <h2>Desligar este link?</h2>
-      <p>O vídeo e a transcrição são apagados daqui, e quem tem o link não consegue mais abrir. A gravação continua no seu computador.</p>
-      <form method="dialog">
-        <button class="botao" value="nao">Cancelar</button>
-        <button class="botao perigo-cheio" value="sim">Desligar</button>
-      </form>
-    </dialog>
-    <div id="aviso" role="status" hidden></div>
+    <p>Esta página mudou de endereço. <a id="novo" href="https://crm.ibpo.com.br/reuniao.html">Abrir no endereço da iBPO</a></p>
   </body>
 </html>
