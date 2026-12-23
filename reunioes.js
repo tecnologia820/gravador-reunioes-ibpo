@@ -266,6 +266,7 @@ function limparFiltros() {
 }
 
 function renderLista() {
+  if (vendoLinks()) renderLinks(); // a busca de cima vale para as duas abas
   const lista = $('#lista');
   lista.replaceChildren();
   preencherPessoas();
@@ -300,6 +301,57 @@ function renderLista() {
     }
     lista.append(itemDaLista(r));
   }
+}
+
+// ------------------------------------------------------------ links
+
+const vendoLinks = () => !$('#links').hidden;
+let links = null; // o que o servidor respondeu por último
+
+function trocarAba(paraLinks) {
+  $('#aba-gravadas').setAttribute('aria-pressed', String(!paraLinks));
+  $('#aba-links').setAttribute('aria-pressed', String(paraLinks));
+  $('#coluna-lista').classList.toggle('vendo-links', paraLinks);
+  $('#links').hidden = !paraLinks;
+  if (paraLinks) buscarLinks();
+}
+
+/** Pede a lista ao servidor. Enquanto não chega, fica na tela a de antes. */
+async function buscarLinks() {
+  const recado = (texto, rotulo, acao) =>
+    $('#links').replaceChildren(el('div', { class: 'lista-vazia-importar' }, el('span', { texto }), rotulo && el('button', { class: 'botao', type: 'button', onclick: acao }, rotulo)));
+  if (!links) recado('Buscando os seus links…');
+  try {
+    links = await nuvem.meusLinks();
+    renderLinks();
+  } catch (e) {
+    links = null;
+    if (e?.status === 401) recado('Entre com a sua conta da iBPO para ver os links que você compartilhou e os que mandaram para você.', 'Entrar', () => pedirConta(() => ($('#compartilhar').close(), buscarLinks())));
+    else recado(`Não consegui buscar os links: ${e?.message || e}.`, 'Tentar de novo', buscarLinks);
+  }
+}
+
+function itemDeLink(r) {
+  const quando = r.inicio ? new Date(r.inicio).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  const detalhe = r.dono ? `por ${r.dono}` : !r.pronta ? 'envio não terminou' : r.acesso === 'link' ? 'qualquer pessoa com o link' : 'só quem é da iBPO';
+  return el(
+    'div',
+    { class: 'item-de-link' },
+    el('a', { class: 'item', href: r.link, target: '_blank', rel: 'noopener' }, el('div', { class: 'item-topo' }, el('span', { class: 'item-titulo', texto: r.titulo, title: r.titulo })), el('div', { class: 'item-meta' }, icone('link'), [quando, detalhe].filter(Boolean).join(' · '))),
+    el('button', { class: 'botao-icone', type: 'button', title: 'Copiar o link', 'aria-label': `Copiar o link de ${r.titulo}`, onclick: () => copiar(r.link, 'Link copiado.') }, icone('copiar')),
+  );
+}
+
+function renderLinks() {
+  if (!links) return;
+  const grupo = (titulo, todos, vazio) => {
+    const achados = estado.busca ? todos.filter((r) => C.casaBusca(`${r.titulo} ${r.dono || ''}`, estado.busca)) : todos;
+    return [el('div', { class: 'grupo', texto: `${titulo} (${achados.length})` }), ...(achados.length ? achados.map(itemDeLink) : [el('p', { class: 'links-vazio', texto: todos.length ? 'Nada com essa busca.' : vazio })])];
+  };
+  $('#links').replaceChildren(
+    ...grupo('Compartilhadas comigo', links.comigo, 'Quando alguém mandar o link de uma reunião, abra uma vez e ela fica guardada aqui.'),
+    ...grupo('Que eu compartilhei', links.minhas, 'Abra uma reunião e clique em Compartilhar para criar um link.'),
+  );
 }
 
 // ---------------------------------------------------------- detalhe
@@ -1685,6 +1737,14 @@ document.addEventListener('click', (e) => {
 });
 
 $('#abrir-ajustes').addEventListener('click', () => abrirAjustes());
+$('#minha-area').href = nuvem.MINHA_AREA;
+$('#minha-area').hidden = $('#abas-da-lista').hidden = !nuvem.SERVIDOR;
+$('#aba-gravadas').addEventListener('click', () => trocarAba(false));
+$('#aba-links').addEventListener('click', () => trocarAba(true));
+// Voltou da página de um link: ele já pode estar em "Compartilhadas comigo".
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && vendoLinks()) buscarLinks();
+});
 $('#form-ajustes').salvarNoPc.addEventListener('change', (e) => {
   $('#form-ajustes').copiaCompleta.disabled = !e.target.checked;
 });

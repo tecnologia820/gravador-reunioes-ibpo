@@ -52,11 +52,19 @@ Dá para desligar as cópias nos Ajustes.
 
 Em **Minhas reuniões**, abra a reunião e clique em **Compartilhar**. Na primeira vez, crie a sua conta com o e-mail da iBPO, uma senha e o **código da equipe** (peça para a Matriz; ele só é pedido essa vez).
 
-- **Só quem é da iBPO**: quem abrir o link entra com a conta dele da iBPO.
+- **Só quem é da iBPO**: quem já entrou na extensão abre o link direto, sem digitar a senha. Sem a extensão, a página pede a conta da iBPO.
 - **Qualquer pessoa com o link**: serve para o cliente, que vê sem conta. Quem recebe o link pode repassar.
 - Vão o vídeo leve, a transcrição e o resumo. Só a reunião que você escolher sai do seu computador.
 - **Desligar o link** apaga tudo do servidor. A gravação continua no seu computador.
-- Esqueceu a senha? Peça para a Matriz.
+- **Links** (ao lado de "Neste computador", em cima da lista): o que você compartilhou e o que mandaram para você. O link de outra pessoa entra na lista depois que você abre uma vez.
+- **Minha área** (o ícone de pessoa, no alto): o seu perfil e as mesmas listas, também em https://crm.ibpo.com.br/reunioes.
+- Esqueceu a senha? Peça para a Matriz o link para criar outra.
+
+## Usar no Claude
+
+Dá para perguntar ao Claude sobre as reuniões: "o que ficou combinado com a Padaria?", "em quais reuniões falaram de conciliação?", "me dá o vídeo da reunião de ontem". Em **Minha área**, no cartão **Usar no Claude**, estão o endereço e os três passos.
+
+Ele vê o mesmo que você: as reuniões que você compartilhou e as que você abriu pelo link. As que estão só no seu computador não aparecem para ele.
 
 ## Transcrever e resumir sozinho, com o Gemini (opcional)
 

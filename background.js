@@ -12,6 +12,7 @@ import './lib/comum.js';
 import * as automatico from './lib/automatico.js';
 import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
+import { emprestarSessao } from './lib/nuvem.js';
 import { blobComDuracao } from './lib/webm.js';
 import { atualizacaoConfigurada, buscarVersaoPublicada, eVersaoNova, versaoInstalada } from './lib/atualizacao.js';
 
@@ -572,6 +573,17 @@ chrome.runtime.onConnect.addListener((porta) => {
 });
 
 // --------------------------------------------------------- mensagens soltas
+
+// Só as páginas dos links conseguem falar com o gravador (externally_connectable, no manifest), e
+// nunca de dentro de outro site.
+chrome.runtime.onMessageExternal.addListener((msg, sender, responder) => {
+  if (msg?.tipo !== 'emprestar-sessao' || sender.frameId !== 0) return false;
+  emprestarSessao().then(
+    (sessao) => responder({ sessao }),
+    () => responder({ sessao: '' }),
+  );
+  return true;
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   if (!msg || msg.alvo === 'offscreen') return false;
