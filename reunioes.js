@@ -1,15 +1,17 @@
 /*
  * Tela "Minhas reuniões": lista as gravações deste computador, toca o vídeo
  * ou o áudio, mostra a transcrição sincronizada e exporta.
- * Tudo é lido do banco local da extensão (lib/db.js). Nada sai do computador, a não ser que a
- * pessoa ponha a chave do Gemini nos Ajustes (lib/transcricao-audio.js e lib/resumo.js) ou
- * compartilhe uma reunião por link (lib/nuvem.js).
+ * Tudo é lido do banco local da extensão (lib/db.js). O que sai do computador:
+ *  - a transcrição e o resumo, para a nuvem da iBPO, com a conta da pessoa aberta (lib/na-nuvem.js);
+ *  - a reunião que ela compartilhar por link, com o vídeo leve (lib/nuvem.js);
+ *  - o áudio, para o Google, se ela puser a chave do Gemini nos Ajustes (lib/transcricao-audio.js).
  */
 import './lib/comum.js';
 import { automaticoAtivo, textoDoAutomatico } from './lib/automatico.js';
 import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
 import { atualizacaoConfigurada } from './lib/atualizacao.js';
+import { restoDaApagada, situacaoNaNuvem } from './lib/na-nuvem.js';
 import * as nuvem from './lib/nuvem.js';
 import { resumoEmBlocos, resumoEmTexto } from './lib/resumo.js';
 import { conferirChave, custoEstimado } from './lib/transcricao-audio.js';
@@ -37,6 +39,7 @@ const estado = {
   ultimaRolagemManual: 0,
   config: { ...C.CONFIG_PADRAO },
   temChave: false, // chave do Gemini nos Ajustes
+  conta: '', // e-mail de quem entrou na conta da iBPO
   medidas: new Map(), // "reunião/parte" → { largura, altura } do vídeo guardado
 };
 
@@ -60,6 +63,7 @@ const ICONES = {
   dica: 'M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z',
   link: 'M3.9 12A3.1 3.1 0 0 1 7 8.9h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z',
   importar: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
+  nuvem: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM19 18H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h.71C7.37 7.69 9.48 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3s-1.34 3-3 3z',
   ver: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   naoVer: 'M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3z',
 };
@@ -375,7 +379,9 @@ function renderBoasVindas() {
         'div',
         { class: 'boas-vindas' },
         el('h2', { texto: 'Grave e transcreva suas reuniões do Meet' }),
-        el('p', { texto: 'Tudo fica salvo neste computador: o vídeo, a transcrição e uma cópia em Downloads › Reuniões iBPO.' }),
+        el('p', { texto: 'O vídeo e a transcrição ficam salvos neste computador, com uma cópia em Downloads › Reuniões iBPO.' }),
+        nuvem.SERVIDOR && el('p', { texto: 'Com a sua conta da iBPO aberta, a transcrição e o resumo também vão para a nuvem, para o Claude achar a reunião depois. Só você e a Matriz veem, o vídeo não vai, e dá para não enviar uma reunião.' }),
+        nuvem.SERVIDOR && !estado.conta && el('p', {}, el('button', { type: 'button', class: 'botao', onclick: entrarNaConta }, icone('nuvem'), 'Entrar na conta da iBPO')),
         el(
           'ol',
           { class: 'passos' },
@@ -419,6 +425,7 @@ function montarDetalhe(r) {
   ui.faixas = el('div');
   ui.midia = el('div', { class: 'midia' });
   ui.acoes = el('div', { class: 'acoes' });
+  ui.nuvem = el('div');
   ui.arquivo = el('div');
   ui.resumo = el('section', { class: 'resumo', 'aria-label': 'Resumo da reunião', hidden: true });
   ui.contagem = el('span');
@@ -436,7 +443,7 @@ function montarDetalhe(r) {
     el(
       'div',
       { class: 'det-corpo' },
-      el('div', { class: 'det-esquerda' }, ui.faixas, ui.midia, ui.acoes, ui.arquivo, ui.resumo),
+      el('div', { class: 'det-esquerda' }, ui.faixas, ui.midia, ui.acoes, ui.nuvem, ui.arquivo, ui.resumo),
       el(
         'section',
         { class: 'transcricao', 'aria-label': 'Transcrição' },
@@ -573,7 +580,11 @@ function preencherAcoes(r) {
   if (nuvem.SERVIDOR && pronta) acoes.push(botao('link', r.compartilhada ? 'Compartilhada' : 'Compartilhar', () => abrirCompartilhar(r), !temFalas && !temMidia(r)));
   if (downloadPronto(r) != null) acoes.push(botao('pasta', 'Mostrar na pasta', () => mostrarNaPasta(r)));
   if (pronta) acoes.push(menuMais(r));
+  // Uma cópia ou a nuvem andou enquanto a pessoa estava com um menu aberto: ele continua aberto.
+  const abertos = [...ui.acoes.children].map((x) => x.open);
   ui.acoes.replaceChildren(...acoes.filter(Boolean));
+  if (abertos.length === ui.acoes.children.length) abertos.forEach((aberto, i) => aberto && (ui.acoes.children[i].open = true));
+  preencherNuvem(r);
   preencherCopias(r);
   preencherResumo(r);
 }
@@ -917,6 +928,7 @@ async function renomear(titulo) {
   await db.atualizarReuniao(r.id, (x) => ({ ...x, titulo: limpo, tituloEditado: true }));
   r.titulo = limpo;
   renderLista();
+  conferirNuvem();
   aviso('Título salvo.');
 }
 
@@ -1039,11 +1051,20 @@ async function apagar(r) {
   if (tarefa.rodando) return aviso('Espere terminar o que está em andamento.');
   const ok = await confirmar(
     'Apagar esta reunião?',
-    `“${r.titulo}” some desta lista, com a gravação e a transcrição. Isso não tem volta. Os arquivos que já estão em Downloads continuam no computador.${r.compartilhada ? ' O link compartilhado também é desligado.' : ''}`,
+    `“${r.titulo}” some desta lista, com a gravação e a transcrição. Isso não tem volta. Os arquivos que já estão em Downloads continuam no computador.${r.compartilhada ? ' O link compartilhado também é desligado.' : ''}${
+      restoDaApagada(r) ? ' A transcrição guardada na nuvem também é apagada. Se quiser só liberar espaço, use Mais › Liberar espaço.' : ''
+    }`,
     'Apagar',
   );
   if (!ok) return;
-  if ((await db.lerReuniao(r.id))?.compartilhada) {
+  const agora = await db.lerReuniao(r.id);
+  const resto = agora && restoDaApagada(agora);
+  const conta = (await nuvem.lerSessao())?.email;
+  if (resto && resto.nuvem.conta !== conta) {
+    const mesmoAssim = await confirmar('A transcrição continua na nuvem', `Ela foi guardada com a conta ${resto.nuvem.conta}. Se apagar agora, ela só sai da nuvem quando essa conta entrar aqui de novo, ou pela Minha área.`, 'Apagar mesmo assim');
+    if (!mesmoAssim) return;
+  }
+  if (agora?.compartilhada) {
     try {
       await nuvem.desligarLink(r.id);
     } catch (e) {
@@ -1051,7 +1072,8 @@ async function apagar(r) {
       if (!mesmoAssim) return;
     }
   }
-  await db.apagarReuniao(r.id);
+  await db.apagarReuniao(r.id, restoDaApagada);
+  conferirNuvem(); // o que falta tirar da nuvem sai agora, ou quando a internet voltar
   liberarMidia();
   estado.id = null;
   estado.textos = null;
@@ -1059,9 +1081,54 @@ async function apagar(r) {
   renderLista();
   if (estado.reunioes[0]) await selecionar(estado.reunioes[0].id);
   else renderBoasVindas();
-  aviso('Reunião apagada.');
+  aviso(resto ? 'Reunião apagada. A transcrição sai da nuvem em seguida.' : 'Reunião apagada.');
   atualizarEspaco();
 }
+
+// --------------------------------------------- transcrição na nuvem da iBPO
+// Quem envia é o background.js; aqui só mostra onde ela está e deixa a pessoa escolher.
+
+function preencherNuvem(r) {
+  const s = nuvem.SERVIDOR && situacaoNaNuvem(r, estado.conta);
+  if (!s) return estado.ui.nuvem.replaceChildren();
+  const botoes = {
+    entrar: ['Entrar', entrarNaConta],
+    enviar: ['Enviar para a nuvem', () => escolherNuvem(r, true)],
+    'nao-enviar': ['Não enviar esta reunião', () => escolherNuvem(r, false)],
+    tirar: ['Tirar da nuvem', () => tirarDaNuvem(r)],
+  };
+  estado.ui.nuvem.replaceChildren(
+    el(
+      'div',
+      { class: `na-nuvem ${s.tipo}` },
+      s.tipo === 'andando' ? el('span', { class: 'giro', 'aria-hidden': 'true' }) : icone(s.tipo === 'alerta' ? 'alerta' : 'nuvem'),
+      el('span', {}, `${s.texto} `, s.acoes.map((a) => el('button', { type: 'button', class: 'link', onclick: botoes[a][1] }, botoes[a][0]))),
+    ),
+  );
+}
+
+async function escolherNuvem(r, enviar) {
+  const res = await chrome.runtime.sendMessage({ tipo: 'nuvem-escolher', id: r.id, enviar }).catch((e) => ({ erro: String(e?.message || e) }));
+  if (!res?.ok) return aviso(`Não mudou: ${res?.erro || 'erro desconhecido'}.`, 6000);
+  await recarregar();
+  if (enviar && !estado.conta) entrarNaConta();
+}
+
+async function tirarDaNuvem(r) {
+  const ok = await confirmar('Tirar a transcrição da nuvem?', 'Ela é apagada do servidor da iBPO, e o Claude deixa de achar esta reunião. A gravação e a transcrição continuam neste computador.', 'Tirar da nuvem');
+  if (ok) await escolherNuvem(r, false);
+}
+
+function entrarNaConta() {
+  pedirConta(async () => {
+    $('#compartilhar').close();
+    await recarregar();
+    if (!estado.id) renderBoasVindas();
+  });
+}
+
+/** O título, a transcrição ou o resumo mudou: o que está na nuvem é atualizado. */
+const conferirNuvem = () => chrome.runtime.sendMessage({ tipo: 'nuvem-conferir' }).catch(() => {});
 
 // ------------------------------------------------------- compartilhar por link
 
@@ -1098,7 +1165,7 @@ async function abrirCompartilhar(antes) {
     const campo = el('input', { type: 'text', readonly: true, value: c.link, 'aria-label': 'Link da reunião', onfocus: (e) => e.target.select() });
     partes.push(el('div', { class: 'linha-do-link' }, campo, primario('Copiar', () => copiar(c.link, 'Link copiado.'))));
   } else {
-    partes.push(el('p', { texto: `Vai para o servidor da iBPO: ${lista}. A gravação continua neste computador, e dá para desligar o link quando quiser.` }));
+    partes.push(el('p', { texto: `Vai para o servidor da iBPO: ${lista}. A gravação continua neste computador, e dá para desligar o link quando quiser.${temMidia(r) ? ` Depois de 90 dias, ${r.modo === 'audio' ? 'o áudio' : 'o vídeo'} sai do link e a transcrição continua.` : ''}` }));
   }
   partes.push(...quem);
   if (c && nuvem.mudouDepoisDeEnviar(r)) {
@@ -1118,6 +1185,7 @@ async function abrirCompartilhar(antes) {
 
 async function trocarDeConta(r) {
   await nuvem.sair();
+  estado.conta = '';
   await abrirCompartilhar(r);
 }
 
@@ -1138,6 +1206,14 @@ function campoDaSenha(nova) {
   return el('label', { class: 'campo' }, el('span', { texto: 'Senha' }), el('span', { class: 'com-olho' }, senha, olho), nova && el('small', { texto: 'Pelo menos 8 letras ou números.' }));
 }
 
+/** O que passa a acontecer com a conta aberta, dito antes de a pessoa entrar. */
+function textoDaConta() {
+  const esperando = estado.reunioes.filter((r) => r.nuvem?.estado === 'pendente' && r.status === 'pronta' && (r.totalFalas > 0 || r.resumo)).length;
+  return `Com a conta aberta, a transcrição e o resumo das suas reuniões vão para a nuvem ao terminar, para o Claude achar depois. O vídeo só vai se você compartilhar. Só você e a Matriz veem.${
+    esperando ? ` ${plural(esperando, 'reunião já gravada está esperando e vai', 'reuniões já gravadas estão esperando e vão')} quando você entrar.` : ''
+  }`;
+}
+
 /** O formulário de entrar ou criar a conta, na mesma janela. `depois` roda quando a pessoa entra. */
 function pedirConta(depois, nova = false) {
   const d = $('#compartilhar');
@@ -1153,6 +1229,7 @@ function pedirConta(depois, nova = false) {
         erro.textContent = '';
         try {
           await nuvem.entrar(Object.fromEntries(new FormData(form)), { nova });
+          conferirNuvem(); // o que estava esperando a conta vai agora
           if (d.open) await depois(); // fechou a janela no meio: a conta fica guardada para a próxima
         } catch (x) {
           erro.textContent = `${x.message[0].toUpperCase()}${x.message.slice(1)}.`;
@@ -1160,7 +1237,8 @@ function pedirConta(depois, nova = false) {
         }
       },
     },
-    el('h2', { id: 'compartilhar-titulo', texto: nova ? 'Criar a sua conta' : 'Entre para compartilhar' }),
+    el('h2', { id: 'compartilhar-titulo', texto: nova ? 'Criar a sua conta' : 'Entre na sua conta da iBPO' }),
+    el('p', { class: 'pequeno', texto: textoDaConta() }),
     nova && campo('Seu nome', { name: 'nome', autocomplete: 'name', maxlength: 80 }),
     campo('E-mail da iBPO', { name: 'email', type: 'email', autocomplete: 'username' }),
     campoDaSenha(nova),
@@ -1223,7 +1301,7 @@ async function trocarAcesso(r, acesso, form) {
 }
 
 async function desligarLink(r) {
-  const ok = await confirmar('Desligar este link?', 'O vídeo e a transcrição são apagados do servidor, e quem tem o link não consegue mais abrir. A gravação continua neste computador.', 'Desligar');
+  const ok = await confirmar('Desligar este link?', `O vídeo e a transcrição deste link são apagados do servidor, e quem tem o link não consegue mais abrir. A gravação continua neste computador${r.nuvem?.estado === 'guardada' ? ', e a transcrição que só você e a Matriz veem continua na nuvem' : ''}.`, 'Desligar');
   if (!ok) return;
   try {
     await nuvem.desligarLink(r.id);
@@ -1403,6 +1481,7 @@ async function tarefaDoGemini(r, titulo, trabalho) {
     },
   });
   if (res) await recarregar();
+  conferirNuvem();
   return res;
 }
 
@@ -1456,6 +1535,7 @@ async function voltarParaAsLegendas(r) {
   const legendas = await db.lerFalasDasLegendas(r.id);
   if (!legendas?.length) return aviso('A transcrição das legendas não está mais guardada.');
   await db.trocarFalas(r.id, legendas, { transcricaoDe: 'legendas' });
+  conferirNuvem();
   await recarregar();
   aviso('Voltou a transcrição das legendas.');
 }
@@ -1673,6 +1753,7 @@ async function procurarAtualizacaoAgora() {
 // ---------------------------------------------------------- recarga
 
 async function recarregar() {
+  estado.conta = (await nuvem.lerSessao())?.email || '';
   estado.reunioes = await lerReunioes();
   estado.textos = null;
   if (estado.busca) await garantirTextos();
@@ -1769,11 +1850,22 @@ window.addEventListener('hashchange', () => {
   if (id && id !== estado.id) selecionar(id);
 });
 
+// Uma vez só, para quem já usava o gravador: a transcrição passou a ir sozinha para a nuvem (1.0.13).
+const NOVIDADE = 'novidadeDaNuvemVista';
+async function mostrarNovidade() {
+  if (!nuvem.SERVIDOR || (await chrome.storage.local.get(NOVIDADE))[NOVIDADE]) return;
+  const vista = () => chrome.storage.local.set({ [NOVIDADE]: true });
+  if (!estado.reunioes.length) return vista(); // instalou agora: a tela de boas-vindas já explica
+  $('#faixa-novidade').hidden = false;
+  $('#novidade-entendi').onclick = () => (vista(), ($('#faixa-novidade').hidden = true));
+}
+
 async function iniciar() {
   const { config } = await chrome.storage.local.get('config');
   estado.config = { ...C.CONFIG_PADRAO, ...(config || {}) };
   estado.temChave = Boolean(await lerChaveDoGemini());
   await chrome.runtime.sendMessage({ tipo: 'conferir' }).catch(() => {});
+  estado.conta = (await nuvem.lerSessao())?.email || '';
   estado.reunioes = await lerReunioes();
   renderLista();
   const doLink = location.hash.slice(1);
@@ -1783,6 +1875,7 @@ async function iniciar() {
   atualizarEspaco();
   conferirFaixaDeAtualizacao();
   mostrarFaixaDaLeve();
+  mostrarNovidade();
   if (params.get('atualizada')) aviso(`Gravador atualizado para a versão ${params.get('atualizada')}.`, 6000);
 }
 

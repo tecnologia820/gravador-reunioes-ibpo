@@ -5,6 +5,7 @@
  *    recomeçando sozinho a que parar no meio (desde a 1.0.7);
  *  - fecha gravações que ficaram pela metade (aba ou Chrome fechados no meio);
  *  - para quem tem a chave do Gemini, pede a transcrição pelo áudio e o resumo (desde a 1.0.9);
+ *  - manda a transcrição e o resumo para a nuvem da iBPO, com a conta da pessoa (desde a 1.0.13);
  *  - depois de 3 dias, deixa só a versão leve do vídeo (desde a 1.0.4);
  *  - confere se há versão nova da extensão.
  */
@@ -12,7 +13,8 @@ import './lib/comum.js';
 import * as automatico from './lib/automatico.js';
 import * as copias from './lib/copias.js';
 import * as db from './lib/db.js';
-import { emprestarSessao } from './lib/nuvem.js';
+import * as naNuvem from './lib/na-nuvem.js';
+import * as nuvem from './lib/nuvem.js';
 import { blobComDuracao } from './lib/webm.js';
 import { atualizacaoConfigurada, buscarVersaoPublicada, eVersaoNova, versaoInstalada } from './lib/atualizacao.js';
 
@@ -78,6 +80,7 @@ async function registrarInicio(reuniao, retomando) {
     participantes: [],
     avisos: reuniao.avisos || [],
     ultimoSinalEm: Date.now(),
+    ...(nuvem.SERVIDOR ? { nuvem: naNuvem.nuvemAoComecar() } : {}), // a que já estava sendo gravada na versão antiga não vai sozinha
   });
   avisarTelas(reuniao.id);
 }
@@ -166,7 +169,12 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
   // as cópias são marcadas junto: se tudo fechar agora, elas saem na próxima abertura
   const pronta = await db.atualizarReuniao(id, (x) => {
     const nova = terminada(x);
-    return { ...nova, copias: copias.copiasAoTerminar(nova, config), automatico: automatico.automaticoAoTerminar(nova, config, temChave) };
+    return {
+      ...nova,
+      copias: copias.copiasAoTerminar(nova, config),
+      automatico: automatico.automaticoAoTerminar(nova, config, temChave),
+      ...(nova.nuvem ? { nuvem: naNuvem.nuvemAoTerminar(nova) } : {}),
+    };
   });
   avisarTelas(id);
   return pronta;
@@ -311,7 +319,10 @@ async function passoDasCopias() {
 let filaDoAutomatico = Promise.resolve();
 
 function continuarAutomatico() {
-  filaDoAutomatico = filaDoAutomatico.then(passoDoAutomatico).catch((e) => console.warn('[Gravador] resumo', e));
+  filaDoAutomatico = filaDoAutomatico
+    .then(passoDoAutomatico)
+    .catch((e) => console.warn('[Gravador] resumo', e))
+    .then(() => void continuarNuvem()); // a transcrição que vai para a nuvem pode estar esperando esta
   return filaDoAutomatico;
 }
 
@@ -369,6 +380,81 @@ async function aoAcabarAutomatico({ id, erro, definitivo, chave }) {
   avisarTelas(id);
   await continuarAutomatico();
   await continuarCopias(); // salva a transcrição que esperava e fecha o documento se não houver mais nada
+}
+
+// --------------------------------- transcrição e resumo na nuvem da iBPO
+// As regras estão em lib/na-nuvem.js. O envio é pequeno (só texto) e sai daqui mesmo.
+
+let filaDaNuvem = Promise.resolve();
+
+function continuarNuvem() {
+  filaDaNuvem = filaDaNuvem.then(passoDaNuvem).catch((e) => console.warn('[Gravador] nuvem', e));
+  return filaDaNuvem;
+}
+
+async function marcarNuvem(id, mudar) {
+  const r = await db.atualizarReuniao(id, (x) => (x.nuvem ? { ...x, nuvem: mudar(x.nuvem, x) } : x));
+  avisarTelas(id);
+  return r;
+}
+
+async function passoDaNuvem() {
+  if (!nuvem.SERVIDOR) return;
+  for (;;) {
+    const conta = (await nuvem.lerSessao())?.email;
+    const reunioes = [...(await db.listarReunioes()), ...(await db.listarApagadas())];
+    const r = naNuvem.proximaDaNuvem(reunioes, conta);
+    if (r) {
+      await chrome.alarms.create('nuvem', { delayInMinutes: 1 }); // se o Chrome encerrar isto no meio
+      await (r.nuvem.estado === 'fora' ? tirarDaNuvem(r) : guardarNaNuvem(r, conta));
+      continue;
+    }
+    const quando = naNuvem.quandoVoltar(reunioes, conta);
+    if (quando) await chrome.alarms.create('nuvem', { when: Math.max(quando, Date.now() + 30_000) });
+    else await chrome.alarms.clear('nuvem');
+    return;
+  }
+}
+
+async function guardarNaNuvem(r, conta) {
+  const titulo = C.tituloParaMostrar(r, (await lerConfig()).seuNome); // o mesmo que a lista mostra
+  try {
+    // marcado antes de ir: se a resposta não chegar, dá para saber que pode haver algo lá
+    const indo = await marcarNuvem(r.id, (n) => (n.estado === 'fora' ? n : { ...n, conta }));
+    if (indo?.nuvem.escolha !== r.nuvem.escolha || indo.nuvem.estado === 'fora') return; // a pessoa apagou, ou acabou de escolher outra coisa
+    await nuvem.guardarTranscricao(r, await db.lerFalas(r.id), { titulo, conta });
+    await marcarNuvem(r.id, (n) => (n.escolha !== r.nuvem.escolha ? n : { estado: 'guardada', conta, escolha: n.escolha, marca: naNuvem.marcaDoConteudo(r), em: Date.now() }));
+  } catch (e) {
+    if (e?.status === 401) return; // a sessão venceu: espera a pessoa entrar de novo
+    await marcarNuvem(r.id, (n) => {
+      if (n.escolha !== r.nuvem.escolha) return n; // enquanto isso, a pessoa escolheu de novo
+      if (e?.outraConta) return { ...n, conta: r.nuvem.conta }; // trocou de conta agora mesmo: nada foi
+      if (e?.status === 410) return { estado: 'fora', escolha: n.escolha }; // foi tirada pela Minha área
+      return naNuvem.depoisDeNaoIr(n, e?.message || e, { definitivo: [400, 413].includes(e?.status) });
+    });
+  }
+}
+
+async function tirarDaNuvem(r) {
+  const marcar = (mudar) => (r.apagada ? db.marcarApagada(r.id, mudar(r.nuvem)) : marcarNuvem(r.id, (n) => (n.escolha === r.nuvem.escolha ? mudar(n) : n)));
+  try {
+    await nuvem.tirarTranscricao(r);
+    await marcar((n) => (r.apagada ? null : { estado: 'fora', escolha: n.escolha }));
+  } catch (e) {
+    if (e?.status === 401) return;
+    await marcar((n) => {
+      const nova = naNuvem.depoisDeNaoIr(n, e?.message || e);
+      return r.apagada ? { ...r, nuvem: nova } : nova;
+    });
+  }
+}
+
+/** "Não enviar esta reunião", "Tirar da nuvem" e "Enviar para a nuvem". */
+async function escolherNuvem(id, enviar) {
+  const r = await db.atualizarReuniao(id, (x) => ({ ...x, nuvem: naNuvem.escolher(x.nuvem, enviar) }));
+  if (!r) throw new Error('a reunião não está mais na lista');
+  avisarTelas(id);
+  continuarNuvem();
 }
 
 async function garantirOffscreen() {
@@ -554,7 +640,8 @@ chrome.runtime.onConnect.addListener((porta) => {
       const id = reuniaoId;
       enfileirar(async () => {
         const r = await finalizar(id, { motivo: msg.motivo, duracaoMs: msg.duracaoMs, titulo: msg.titulo });
-        responder({ tipo: 'salva', id, totalFalas: r?.totalFalas || 0 });
+        const vaiParaANuvem = r?.nuvem?.estado === 'pendente' && Boolean(r.totalFalas || r.automatico) && Boolean(await nuvem.lerSessao());
+        responder({ tipo: 'salva', id, totalFalas: r?.totalFalas || 0, vaiParaANuvem });
         await salvarNoPc(id).catch((e) => console.warn('[Gravador] cópia no PC', e));
       });
     }
@@ -578,7 +665,7 @@ chrome.runtime.onConnect.addListener((porta) => {
 // nunca de dentro de outro site.
 chrome.runtime.onMessageExternal.addListener((msg, sender, responder) => {
   if (msg?.tipo !== 'emprestar-sessao' || sender.frameId !== 0) return false;
-  emprestarSessao().then(
+  nuvem.emprestarSessao().then(
     (sessao) => responder({ sessao }),
     () => responder({ sessao: '' }),
   );
@@ -631,6 +718,16 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   }
   if (msg.tipo === 'automatico-andou' && msg.id) {
     avisarTelas(msg.id);
+    return false;
+  }
+  if (msg.tipo === 'nuvem-escolher' && msg.id) {
+    escolherNuvem(msg.id, msg.enviar === true)
+      .then(() => responder({ ok: true }))
+      .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
+    return true;
+  }
+  if (msg.tipo === 'nuvem-conferir') {
+    continuarNuvem();
     return false;
   }
   if (msg.tipo === 'arrumar-espaco') {
@@ -692,6 +789,7 @@ chrome.alarms.onAlarm.addListener((alarme) => {
   if (alarme.name === 'procurar-atualizacao') procurarAtualizacao({ abrirTela: true }).catch((e) => console.warn('[Gravador] atualização', e));
   if (alarme.name === 'copias') continuarCopias();
   if (alarme.name === 'automatico') continuarAutomatico();
+  if (alarme.name === 'nuvem') continuarNuvem();
   if (alarme.name === 'arrumar-espaco') deixarSoALeveDasAntigas().catch((e) => console.warn('[Gravador] versão leve', e));
 });
 

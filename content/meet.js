@@ -797,10 +797,11 @@
     g.estado = 'salva';
     const id = g.id;
     const n = Number(msg.totalFalas) || 0;
-    balao('sucesso', n ? `Reunião salva, com ${n} ${n === 1 ? 'fala transcrita' : 'falas transcritas'}.` : 'Reunião salva.', 12000, {
-      texto: 'Abrir',
-      acao: () => abrirReunioes(id),
-    });
+    const salva = n ? `Reunião salva, com ${n} ${n === 1 ? 'fala transcrita' : 'falas transcritas'}.` : 'Reunião salva.';
+    const abrir = { texto: 'Abrir', acao: () => abrirReunioes(id) };
+    const mostraPor = msg.vaiParaANuvem ? 25000 : 12000;
+    if (msg.vaiParaANuvem) balao('sucesso', `${salva} A transcrição vai para a nuvem da iBPO em 5 minutos; só você e a Matriz veem.`, mostraPor, { texto: 'Não enviar esta reunião', acao: () => naoEnviar(id) }, abrir);
+    else balao('sucesso', salva, mostraPor, abrir);
     try {
       g.porta?.disconnect();
     } catch {
@@ -813,7 +814,13 @@
         g.estado = 'pronto';
         render();
       }
-    }, 12000);
+    }, mostraPor);
+  }
+
+  async function naoEnviar(id) {
+    const r = await chrome.runtime.sendMessage({ tipo: 'nuvem-escolher', id, enviar: false }).catch(() => null);
+    if (r?.ok) balao('sucesso', 'Certo: esta reunião não vai para a nuvem. Ela fica só neste computador.', 10000, { texto: 'Abrir', acao: () => abrirReunioes(id) });
+    else balao('erro', 'Não consegui mudar por aqui. Abra a reunião e clique em “Não enviar esta reunião”.', 0, { texto: 'Abrir', acao: () => abrirReunioes(id) });
   }
 
   function abrirReunioes(id) {
@@ -1023,7 +1030,12 @@
     .balao[hidden] { display: none; }
     .balao[data-tipo="erro"] { border-left-color: #fdd663; }
     .balao[data-tipo="sucesso"] { border-left-color: #81c995; }
+    .balao-corpo { display: flex; gap: 8px; align-items: flex-start; }
+    .balao-corpo.duas { flex-direction: column; gap: 6px; }
+    .balao-corpo.duas .balao-acoes { margin-left: -8px; }
     .balao-texto { padding-top: 2px; }
+    .balao-acoes { display: flex; gap: 4px; }
+    .balao-acoes[hidden] { display: none; }
     .balao-acao { color: #8ab4f8; font-weight: 600; height: 24px; padding: 0 8px; }
     .balao-acao:hover { background: rgba(138,180,248,.12); }
     .balao-fechar { width: 24px; height: 24px; padding: 0; justify-content: center; border-radius: 12px; color: #9aa0a6; }
@@ -1065,8 +1077,7 @@
     ui.balao = el(
       'div',
       { class: 'balao', hidden: true, role: 'status' },
-      (ui.balaoTexto = el('span', { class: 'balao-texto' })),
-      (ui.balaoAcao = el('button', { class: 'balao-acao', hidden: true })),
+      (ui.balaoCorpo = el('div', { class: 'balao-corpo' }, (ui.balaoTexto = el('span', { class: 'balao-texto' })), (ui.balaoAcoes = el('div', { class: 'balao-acoes', hidden: true })))),
       el('button', { class: 'balao-fechar', title: 'Fechar', onclick: () => esconderBalao() }, icone('fechar', 16)),
     );
     raiz.append(el('div', { class: 'caixa' }, ui.balao, ui.painel));
@@ -1096,20 +1107,16 @@
   }
 
   let timerDoBalao = null;
-  function balao(tipo, texto, ms = 8000, acao = null) {
+  function balao(tipo, texto, ms = 8000, ...pedidas) {
+    const acoes = pedidas.filter(Boolean);
     if (!ui) montar();
     if (!ui) return;
     clearTimeout(timerDoBalao);
     ui.balao.dataset.tipo = tipo;
     ui.balaoTexto.textContent = texto;
-    ui.balaoAcao.hidden = !acao;
-    ui.balaoAcao.onclick = acao
-      ? () => {
-          esconderBalao();
-          acao.acao();
-        }
-      : null;
-    if (acao) ui.balaoAcao.textContent = acao.texto;
+    ui.balaoAcoes.hidden = !acoes.length;
+    ui.balaoAcoes.replaceChildren(...acoes.map((a) => el('button', { class: 'balao-acao', onclick: () => (esconderBalao(), a.acao()) }, a.texto)));
+    ui.balaoCorpo.classList.toggle('duas', acoes.length > 1);
     ui.balao.hidden = false;
     ajustarLadoDoBalao();
     if (ms) timerDoBalao = setTimeout(esconderBalao, ms);

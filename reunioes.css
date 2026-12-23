@@ -1072,6 +1072,52 @@ mark {
   color: var(--perigo);
 }
 
+/* Onde a transcrição está: na nuvem, a caminho ou só aqui */
+.na-nuvem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--texto-2);
+}
+
+.na-nuvem > span:not(.giro) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.na-nuvem svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}
+
+.na-nuvem.certo svg {
+  color: var(--sucesso);
+}
+
+.na-nuvem.alerta svg {
+  color: var(--alerta-texto);
+}
+
+.na-nuvem .link {
+  margin-right: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--marca);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.na-nuvem .link:hover {
+  text-decoration: underline;
+}
+
 .arquivo-no-pc {
   display: flex;
   align-items: center;
@@ -1117,6 +1163,7 @@ mark {
   text-decoration: underline;
 }
 
+.na-nuvem .giro,
 .arquivo-no-pc .giro {
   flex: none;
   width: 12px;
@@ -1296,6 +1343,7 @@ mark {
 
 @media (prefers-reduced-motion: reduce) {
   .resumo-situacao .giro,
+  .na-nuvem .giro,
   .arquivo-no-pc .giro {
     animation: none;
   }

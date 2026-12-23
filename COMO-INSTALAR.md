@@ -1,6 +1,6 @@
 # Gravador de Reuniões iBPO
 
-Grava as reuniões do Google Meet (vídeo e áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. Tudo fica **no seu computador**: nada vai para a internet, a não ser que você coloque a sua chave do Gemini nos Ajustes (opcional): aí o áudio das reuniões vai para o Google, que transcreve e resume.
+Grava as reuniões do Google Meet (vídeo e áudio) e transcreve o que foi dito, com o nome de quem falou e o minuto. O vídeo fica **no seu computador**. Com a sua conta da iBPO aberta, a transcrição e o resumo também vão para a nuvem da iBPO (veja abaixo). Se você colocar a sua chave do Gemini nos Ajustes (opcional), o áudio das reuniões vai para o Google, que transcreve e resume.
 
 ## Instalar (uma vez só, 2 minutos)
 
@@ -48,14 +48,25 @@ Além disso, ao terminar cada reunião uma cópia vai sozinha para **Downloads �
 
 Dá para desligar as cópias nos Ajustes.
 
+## A transcrição na nuvem
+
+Com a sua conta da iBPO aberta, a **transcrição e o resumo** de cada reunião nova vão para a nuvem 5 minutos depois de terminar. É o que deixa o Claude achar a reunião meses depois.
+
+- **Só você e a Matriz veem.** O vídeo não vai: continua só no seu computador, a não ser que você compartilhe.
+- **Conversa particular?** Clique em **Não enviar esta reunião**, no balão que aparece quando a gravação termina ou em **Minhas reuniões**. Se já foi, o mesmo lugar mostra **Tirar da nuvem**.
+- Se você mudar o título, transcrever de novo ou refizer o resumo, a nuvem é atualizada sozinha.
+- As reuniões gravadas antes da versão 1.0.13 não vão sozinhas. Para mandar uma, abra a reunião e clique em **Enviar para a nuvem**.
+- Apagar a reunião apaga também a transcrição da nuvem. Para só liberar espaço, use **Mais › Liberar espaço**.
+
 ## Compartilhar uma reunião por link
 
 Em **Minhas reuniões**, abra a reunião e clique em **Compartilhar**. Na primeira vez, crie a sua conta com o e-mail da iBPO, uma senha e o **código da equipe** (peça para a Matriz; ele só é pedido essa vez).
 
 - **Só quem é da iBPO**: quem já entrou na extensão abre o link direto, sem digitar a senha. Sem a extensão, a página pede a conta da iBPO.
 - **Qualquer pessoa com o link**: serve para o cliente, que vê sem conta. Quem recebe o link pode repassar.
-- Vão o vídeo leve, a transcrição e o resumo. Só a reunião que você escolher sai do seu computador.
-- **Desligar o link** apaga tudo do servidor. A gravação continua no seu computador.
+- Vão o vídeo leve, a transcrição e o resumo. O vídeo só vai na reunião que você compartilhar.
+- Depois de **90 dias** o vídeo sai do link. A transcrição e o resumo continuam.
+- **Desligar o link** apaga do servidor tudo o que estava nele. A gravação continua no seu computador.
 - **Links** (ao lado de "Neste computador", em cima da lista): o que você compartilhou e o que mandaram para você. O link de outra pessoa entra na lista depois que você abre uma vez.
 - **Minha área** (o ícone de pessoa, no alto): o seu perfil e as mesmas listas, também em https://crm.ibpo.com.br/reunioes.
 - Esqueceu a senha? Peça para a Matriz o link para criar outra.
@@ -64,7 +75,7 @@ Em **Minhas reuniões**, abra a reunião e clique em **Compartilhar**. Na primei
 
 Dá para perguntar ao Claude sobre as reuniões: "o que ficou combinado com a Padaria?", "em quais reuniões falaram de conciliação?", "me dá o vídeo da reunião de ontem". Em **Minha área**, no cartão **Usar no Claude**, estão o endereço e os três passos.
 
-Ele vê o mesmo que você: as reuniões que você compartilhou e as que você abriu pelo link. As que estão só no seu computador não aparecem para ele.
+Ele vê o mesmo que você: as suas reuniões que estão na nuvem e as que você abriu pelo link. As que você escolheu não enviar não aparecem para ele. O vídeo, só das compartilhadas.
 
 ## Transcrever e resumir sozinho, com o Gemini (opcional)
 

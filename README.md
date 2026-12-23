@@ -1,6 +1,6 @@
 # Gravador de Reuniões iBPO
 
-Extensão do Chrome (e do Edge) que grava as reuniões do Google Meet no próprio computador e transcreve o que foi dito, com o nome de quem falou e o minuto. Nada vai para a internet, a não ser o áudio das reuniões de quem colocar a própria chave do Gemini nos Ajustes (opcional; ver `lib/transcricao-audio.js` e `lib/resumo.js`).
+Extensão do Chrome (e do Edge) que grava as reuniões do Google Meet no próprio computador e transcreve o que foi dito, com o nome de quem falou e o minuto. O vídeo fica no computador. O que pode sair dele: a transcrição e o resumo, que vão sozinhos para a nuvem da iBPO de quem está com a conta aberta (dá para não enviar uma reunião; ver `lib/na-nuvem.js`); a reunião que a pessoa compartilhar por link; e o áudio, para quem colocar a própria chave do Gemini nos Ajustes (ver `lib/transcricao-audio.js` e `lib/resumo.js`).
 
 - **Baixar e instalar:** https://tecnologia820.github.io/gravador-reunioes-ibpo/
 - **Passo a passo em texto:** [COMO-INSTALAR.md](COMO-INSTALAR.md)
