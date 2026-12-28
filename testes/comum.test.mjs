@@ -268,3 +268,84 @@ test('motivoSemTranscricao explica pelo que o gravador viu das legendas', () => 
   assert.match(C.motivoSemTranscricao({}), /precisam estar ligadas/);
   assert.match(C.motivoSemTranscricao(null), /precisam estar ligadas/);
 });
+
+// ------------------------------------------------ o aviso no topo do Meet
+
+const gravando = { estado: 'gravando', legendas: 'ligadas', falas: 3, semFalaMs: 1000, microfone: 'ok', paradoMs: 2000, semConta: false, lead: 'Padaria do Zé' };
+const itemDo = (a, nome) => a.itens.find((i) => i.nome === nome);
+
+test('aviso: entrou e não gravou, diz tudo o que falta e oferece gravar', () => {
+  const a = C.avisoDaReuniao({ estado: 'pronto', legendas: 'desligadas', semConta: true });
+  assert.equal(a.titulo, 'Esta reunião NÃO está sendo gravada');
+  assert.equal(a.tom, 'perigo');
+  assert.deepEqual(a.itens.map((i) => i.bem), [false, false, false, false]);
+  assert.match(itemDo(a, 'Transcrição').texto, /não está sendo captada/);
+  assert.match(itemDo(a, 'Legendas do Meet').texto, /desligadas/);
+  assert.equal(itemDo(a, 'Conta da iBPO').acao.tipo, 'conectar');
+  assert.deepEqual(a.acoes.map((x) => x.tipo), ['gravar', 'recolher']);
+  assert.equal(a.recolheSozinho, undefined);
+});
+
+test('aviso: legenda ligada sem gravar não passa por transcrição', () => {
+  const a = C.avisoDaReuniao({ estado: 'pronto', legendas: 'ligadas' });
+  assert.equal(itemDo(a, 'Transcrição').bem, false);
+  assert.match(itemDo(a, 'Legendas do Meet').texto, /sem gravar nada fica guardado/);
+  assert.equal(a.itens.length, 3); // sem resposta sobre a conta, não inventa nada
+});
+
+test('aviso: tudo certo encolhe sozinho; ligando as legendas, ainda não', () => {
+  const a = C.avisoDaReuniao(gravando);
+  assert.equal(a.titulo, 'Esta reunião está sendo gravada');
+  assert.equal(a.tom, 'certo');
+  assert.equal(a.recolheSozinho, true);
+  assert.ok(a.itens.every((i) => i.bem === true));
+  assert.match(itemDo(a, 'CRM').texto, /ficha de Padaria do Zé/);
+  const l = C.avisoDaReuniao({ ...gravando, legendas: 'ligando', falas: 0 });
+  assert.equal(l.recolheSozinho, false);
+  assert.notEqual(l.chave, a.chave);
+});
+
+test('aviso: legenda desligada no meio não passa por certo, mesmo com falas já lidas', () => {
+  const a = C.avisoDaReuniao({ ...gravando, legendas: 'desligadas', falas: 40 });
+  assert.match(a.titulo, /transcrição NÃO está sendo captada/);
+  assert.equal(itemDo(a, 'Transcrição').bem, false);
+  assert.match(itemDo(a, 'Legendas do Meet').texto, /você precisa ligar/);
+  assert.equal(a.acoes[0].tipo, 'legendas');
+  assert.equal(C.avisoDaReuniao({ ...gravando, legendas: 'sem-leitura', falas: 0 }).acoes[0].tipo, 'diagnostico');
+});
+
+test('aviso: ninguém falou ainda, ou parou de falar, é informação e não problema', () => {
+  assert.match(itemDo(C.avisoDaReuniao({ ...gravando, falas: 0 }), 'Transcrição').texto, /esperando alguém falar/);
+  const a = C.avisoDaReuniao({ ...gravando, falas: 1, semFalaMs: 5 * 60000 });
+  assert.equal(itemDo(a, 'Transcrição').texto, '1 fala, a última há 5 min');
+  assert.equal(a.tom, 'certo');
+});
+
+test('aviso: sem microfone avisa; mudo no Meet é só informação', () => {
+  const a = C.avisoDaReuniao({ ...gravando, microfone: 'sem' });
+  assert.match(a.titulo, /SEM o seu microfone/);
+  assert.equal(itemDo(a, 'Seu microfone').bem, false);
+  assert.equal(C.avisoDaReuniao({ ...gravando, microfone: 'mudo' }).tom, 'certo');
+});
+
+test('aviso: nunca diz "está sendo gravada" se o vídeo não está sendo guardado', () => {
+  for (const x of [{ paradoMs: 45000 }, { erroAoGuardar: 'disco cheio' }]) {
+    const a = C.avisoDaReuniao({ ...gravando, legendas: 'desligadas', microfone: 'sem', ...x });
+    assert.equal(a.chave, 'nao-guarda');
+    assert.equal(a.tom, 'perigo');
+    assert.equal(itemDo(a, 'Vídeo e áudio').bem, false);
+    assert.equal(a.acoes[0].tipo, 'parar');
+  }
+  const r = C.avisoDaReuniao({ ...gravando, recarregar: true });
+  assert.match(r.titulo, /NÃO está sendo gravada/);
+  assert.match(r.frase, /F5/);
+});
+
+test('aviso: parou no meio avisa; fora da chamada não diz nada, a não ser que ainda salva', () => {
+  const a = C.avisoDaReuniao({ estado: 'salva', jaGravou: true });
+  assert.match(a.titulo, /A gravação parou/);
+  assert.equal(a.acoes[0].texto, 'Gravar de novo');
+  for (const estado of ['pronto', 'salva']) assert.equal(C.avisoDaReuniao({ estado, jaGravou: true, naChamada: false }), null);
+  assert.equal(C.avisoDaReuniao({ estado: 'gravando', recarregar: true, naChamada: false }), null);
+  assert.match(C.avisoDaReuniao({ estado: 'salvando', naChamada: false }).frase, /Não feche/);
+});

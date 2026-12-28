@@ -700,12 +700,10 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, responder) => {
   return true;
 });
 
-/** De quem é a reunião desta sala. Sem conta, `convidar` diz se é hora de lembrar a pessoa: uma vez por dia. */
+/** De quem é a reunião desta sala. Sem conta, é o aviso do topo do Meet que oferece conectar. */
 async function leadDaSala(sala) {
   if (!(await nuvem.podeConectarSozinho())) return { lead: (await nuvem.leadsDasReunioes([{ codigo: sala, inicio: Date.now() }])).leads[0] };
-  const convidar = Date.now() - ((await db.lerAjuste('convite-da-conta')) || 0) > 20 * 3_600_000;
-  if (convidar) await db.salvarAjuste('convite-da-conta', Date.now());
-  return { semConta: true, convidar };
+  return { semConta: true };
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {

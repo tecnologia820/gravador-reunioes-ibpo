@@ -228,6 +228,9 @@
   // ------------------------------------------------------- estado
 
   let g = gravacaoNova();
+  let jaGravou = false; // nesta chamada: se a gravação parar, o aviso do topo diz que parou
+  let foraDaChamada = 0; // segundos seguidos sem o botão de sair (o vigia, no fim do arquivo)
+  const crm = { lead: '', semConta: undefined }; // o que se sabe da conta e do lead desta sala
 
   function gravacaoNova() {
     return {
@@ -258,6 +261,11 @@
       ultimaTentativaDeLegenda: 0,
       legendasJaLigaram: false,
       totalSalvo: 0,
+      ultimaFalaEm: 0,
+      ligandoAte: 0, // até quando dizer "ligando as legendas"
+      semLegendaDesde: 0,
+      erroAoGuardar: '',
+      erroEm: 0,
     };
   }
 
@@ -306,7 +314,10 @@
 
   function aoReceber(msg) {
     if (msg?.tipo === 'salva' && msg.id === g.id) mostrarSalva(msg);
-    else if (msg?.tipo === 'erro') balao('erro', `Problema ao guardar a gravação: ${msg.mensagem}`);
+    else if (msg?.tipo === 'erro') {
+      Object.assign(g, { erroAoGuardar: String(msg.mensagem || 'erro desconhecido'), erroEm: Date.now() });
+      balao('erro', `Problema ao guardar a gravação: ${msg.mensagem}`);
+    }
   }
 
   function enfileirar(trabalho) {
@@ -381,6 +392,7 @@
         fala.texto = novo;
         fala.quem = quem;
         fala.fimMs = agora;
+        g.ultimaFalaEm = Date.now();
         g.sujas.add(id);
       }
     }
@@ -408,7 +420,10 @@
     esconderBalao(); // o de "clique em Compartilhar" já cumpriu o papel
     gravacao.ultimaTentativaDeLegenda = Date.now();
     gravacao.tentativasDeLegenda++;
+    gravacao.ligandoAte = Date.now() + 15000;
     const ligou = await ligarLegendas();
+    gravacao.ligandoAte = 0;
+    render();
     if (g !== gravacao || g.estado !== 'gravando') return;
     // O aviso no chat fica no balão (o painel só tem o essencial); nos Ajustes dá para deixar automático.
     const avisar = config.avisarNoChat ? null : { texto: 'Avisar no chat', acao: () => avisarNoChatComRetorno() };
@@ -431,6 +446,20 @@
     const temTexto = regiao && C.linhasUteis(regiao.innerText).join(' ').length > 40;
     if (temTexto && Date.now() - g.inicio > 60000) return 'sem-leitura';
     return 'esperando';
+  }
+
+  // Como as legendas estão AGORA (a de cima conta a reunião inteira: com uma fala lida, ela é sempre "ok").
+  // O botão do Meet some por instantes quando a tela muda: só vale como desligada depois de 2,5 s.
+  function legendasAgora() {
+    if (legendasLigadas()) {
+      g.semLegendaDesde = 0;
+      return g.estado === 'gravando' && situacaoDasLegendas() === 'sem-leitura' ? 'sem-leitura' : 'ligadas';
+    }
+    if (g.estado !== 'gravando') return 'desligadas';
+    const agora = Date.now();
+    if (agora < g.ligandoAte) return 'ligando';
+    g.semLegendaDesde ||= agora;
+    return g.legendasJaLigaram && agora - g.semLegendaDesde < 2500 ? 'ligadas' : 'desligadas';
   }
 
   // ---------------------------------------------------------- gravação
@@ -590,6 +619,7 @@
     if (!contextoValido()) return balao('erro', 'A extensão foi atualizada. Recarregue a página do Meet (F5) para gravar.');
     if (g.porta) g.porta.disconnect();
     g = gravacaoNova();
+    aviso.recolhido = '';
     g.estado = 'iniciando';
     render();
     balao('info', 'Na janela do Chrome, deixe ligado “Compartilhar áudio da guia” e clique em Compartilhar.', 0);
@@ -743,6 +773,7 @@
     if (g.estado !== 'gravando') return;
     g.estado = 'parando';
     g.motivo = motivo;
+    jaGravou = true;
     g.timers.forEach(clearInterval);
     g.timers = [];
     try {
@@ -953,6 +984,8 @@
     certo: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
     legenda:
       'M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM11 11H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z',
+    abrir: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z',
+    recolher: 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z',
     fechar: 'M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z',
   };
 
@@ -984,7 +1017,48 @@
   const CSS = `
     :host { all: initial; }
     * { box-sizing: border-box; font-family: "Google Sans", Roboto, "Segoe UI", Arial, sans-serif; }
-    .caixa { position: relative; }
+    .caixa { position: relative; z-index: 2; }
+    /* O aviso no alto, no centro: cartão grande enquanto falta algo; uma linha quando está tudo certo. */
+    .aviso { position: fixed; z-index: 1; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 16px);
+      --fundo: #202124; --letra: #e8eaed; --fraca: #bdc1c6; --ponto: #ff5147; --linha: rgba(255,255,255,.14); --botao: #0b63f6; --no-botao: #fff; color: var(--letra); font-size: 14px; line-height: 1.4; }
+    .aviso[hidden] { display: none; }
+    .aviso[data-tom="perigo"] { --fundo: #b3261e; --letra: #fff; --fraca: #ffe3e0; --ponto: #fff; --linha: rgba(255,255,255,.3); --botao: #fff; --no-botao: #8c1d18; }
+    .aviso[data-tom="atencao"] { --fundo: #fdd663; --letra: #202124; --fraca: #3c3a2f; --ponto: #b3261e; --linha: rgba(32,33,36,.22); --botao: #202124; --no-botao: #fff; }
+    .aviso[data-tom="neutro"] { --ponto: #8ab4f8; }
+    .aviso-cartao { width: 600px; max-width: 100%; padding: 14px 16px 16px; border-radius: 16px; background: var(--fundo); box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 0 0 1px var(--linha); animation: aviso-chega .25s ease-out; }
+    .aviso-curto { display: none; height: 34px; padding: 0 10px 0 14px; gap: 8px; border-radius: 17px; background: var(--fundo); color: var(--letra); font-size: 13px; font-weight: 600; max-width: 100%;
+      box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px var(--linha); }
+    .aviso.recolhido .aviso-cartao { display: none; }
+    .aviso.recolhido .aviso-curto { display: inline-flex; }
+    .aviso-curto > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+    @keyframes aviso-chega { from { opacity: 0; transform: translateY(-10px); } }
+    .aviso-topo { display: flex; align-items: flex-start; gap: 10px; }
+    .aviso-ponto { width: 12px; height: 12px; border-radius: 50%; background: var(--ponto); flex: none; animation: pulsa 1.4s ease-in-out infinite; }
+    .aviso-topo .aviso-ponto { margin-top: 7px; }
+    .aviso[data-tom="neutro"] .aviso-ponto { animation: none; }
+    .aviso-titulo { flex: 1; font-size: 18px; font-weight: 700; line-height: 1.35; }
+    .aviso-tempo { font-variant-numeric: tabular-nums; font-weight: 600; }
+    .aviso-topo .aviso-tempo { padding-top: 2px; font-size: 15px; }
+    .aviso-tempo:empty, .aviso-itens:empty, .aviso-acoes:empty, .aviso-mini:empty { display: none; }
+    .aviso-recolher { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: 14px; flex: none; }
+    .aviso-recolher:hover, .aviso-curto:hover .aviso-recolher { background: var(--linha); }
+    .aviso-frase { margin: 4px 0 0 22px; color: var(--letra); }
+    .aviso-itens { list-style: none; margin: 12px 0 0; padding: 10px 0 0 22px; border-top: 1px solid var(--linha); display: grid; gap: 5px; }
+    .aviso-itens li { display: flex; align-items: baseline; gap: 8px; color: var(--fraca); }
+    .aviso-itens b { color: var(--letra); font-weight: 600; }
+    .aviso-marca { width: 14px; flex: none; text-align: center; font-weight: 800; color: var(--letra); }
+    .aviso[data-tom="certo"] li[data-bem="true"] .aviso-marca { color: #81c995; }
+    .aviso[data-tom="certo"] li[data-bem="false"] .aviso-marca { color: #fdd663; }
+    .aviso-mini { flex: none; }
+    .aviso-acao-mini { height: auto; padding: 0 2px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; color: var(--letra); }
+    .aviso-acoes { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0 22px; }
+    .aviso-acao { height: 38px; padding: 0 16px; border-radius: 19px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--linha); }
+    .aviso-acao:hover { background: var(--linha); }
+    .aviso-acao.principal { background: var(--botao); color: var(--no-botao); box-shadow: none; }
+    .aviso-acao.principal:hover { filter: brightness(.93); }
+    .aviso button:focus-visible { outline: 2px solid var(--letra); outline-offset: 2px; }
+    @media (max-width: 560px) { .aviso-titulo { font-size: 16px; } .aviso-itens, .aviso-acoes, .aviso-frase { margin-left: 0; } .aviso-itens { padding-left: 0; } }
+    @media (prefers-reduced-motion: reduce) { .aviso-cartao, .aviso-ponto { animation: none; } }
     .painel { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 4px; border-radius: 20px;
       background: rgba(32,33,36,.96); color: #e8eaed; font-size: 13px; font-weight: 500; user-select: none;
       box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.08); }
@@ -1083,7 +1157,8 @@
       (ui.balaoCorpo = el('div', { class: 'balao-corpo' }, (ui.balaoTexto = el('span', { class: 'balao-texto' })), (ui.balaoAcoes = el('div', { class: 'balao-acoes', hidden: true })))),
       el('button', { class: 'balao-fechar', title: 'Fechar', onclick: () => esconderBalao() }, icone('fechar', 16)),
     );
-    raiz.append(el('div', { class: 'caixa' }, ui.balao, ui.painel));
+    ui.aviso = montarAviso();
+    raiz.append(ui.aviso.caixa, el('div', { class: 'caixa' }, ui.balao, ui.painel));
     document.body.appendChild(host);
     prepararArrasto();
     aplicarPosicao();
@@ -1091,21 +1166,18 @@
     mostrarLead();
   }
 
-  document.addEventListener('visibilitychange', () => !document.hidden && ui && g.semConta && contextoValido() && mostrarLead());
+  document.addEventListener('visibilitychange', () => !document.hidden && ui && crm.semConta && contextoValido() && mostrarLead());
 
   /**
    * O nome do lead ao lado de Gravar: o link desta sala é de um compromisso dele no CRM. Sem lead, nada aparece.
-   * Sem conta, convida a conectar, e confere de novo quando a pessoa volta para esta aba.
+   * Sem conta, o aviso do topo oferece conectar; confere de novo quando a pessoa volta para esta aba.
    */
   async function mostrarLead() {
     const sala = C.codigoDaSala(location.href);
     const r = sala && (await chrome.runtime.sendMessage({ tipo: 'lead-da-sala', sala }).catch(() => null));
-    if (r?.convidar && g.estado === 'pronto') {
-      const por = (texto, por) => ({ texto, acao: () => chrome.runtime.sendMessage({ tipo: 'conectar-conta', por }).catch(() => {}) });
-      balao('info', 'Conecte a sua conta da iBPO, sem outra senha: a transcrição das próximas reuniões vai para a nuvem, e o Claude acha depois.', 30000, por('Conectar pelo CRM', 'crm'));
-    }
-    if (g.semConta && r && !r.semConta && g.estado === 'pronto') balao('sucesso', 'Conta conectada. Pode gravar.', 6000);
-    if (r) g.semConta = Boolean(r.semConta);
+    if (crm.semConta && r && !r.semConta && g.estado === 'pronto') balao('sucesso', 'Conta conectada. Pode gravar.', 6000);
+    if (r && sala === C.codigoDaSala(location.href)) Object.assign(crm, { semConta: Boolean(r.semConta), lead: r.lead?.nome || '' });
+    atualizarAviso();
     if (!r?.lead || !ui || sala !== C.codigoDaSala(location.href)) return;
     ui.lead.textContent = r.lead.nome;
     ui.lead.title = `Reunião de ${r.lead.nome}: a gravação aparece na ficha do lead no CRM`;
@@ -1117,6 +1189,9 @@
     host?.remove();
     host = null;
     ui = null;
+    jaGravou = false;
+    Object.assign(aviso, { chave: '', recolhido: '' });
+    Object.assign(crm, { lead: '', semConta: undefined });
   }
 
   async function aoClicarLegendas() {
@@ -1124,7 +1199,13 @@
     if (!legendasLigadas()) {
       g.tentativasDeLegenda = 0;
       g.ultimaTentativaDeLegenda = Date.now();
-      if (!(await ligarLegendas())) balao('erro', 'Não consegui ligar as legendas. No Meet, clique em “Legendas e tradução” › “Ativar legendas” ou aperte a tecla C.', 10000);
+      const gravacao = g;
+      gravacao.ligandoAte = Date.now() + 15000;
+      render();
+      const ligou = await ligarLegendas();
+      gravacao.ligandoAte = 0;
+      render();
+      if (!ligou) balao('erro', 'Não consegui ligar as legendas. No Meet, clique em “Legendas e tradução” › “Ativar legendas” ou aperte a tecla C.', 10000);
     } else if (s === 'sem-leitura') {
       copiarDiagnostico();
     } else {
@@ -1173,7 +1254,7 @@
     ui.textoEspera.textContent = g.estado === 'iniciando' ? 'Confirme no Chrome…' : 'Salvando…';
     if (g.estado === 'gravando') {
       ui.tempo.textContent = C.formatarTempo(Date.now() - g.inicio);
-      const s = situacaoDasLegendas();
+      const s = { desligadas: 'desligadas', ligando: 'esperando' }[legendasAgora()] || situacaoDasLegendas();
       const n = [...g.falas.values()].filter((f) => f.texto).length;
       const texto = TEXTOS_LEGENDA[s] || '';
       ui.legendas.dataset.situacao = s;
@@ -1183,6 +1264,125 @@
       ui.legendas.title = DICAS_LEGENDA[s](n);
       ui.legendas.setAttribute('aria-label', DICAS_LEGENDA[s](n));
     }
+    atualizarAviso();
+  }
+
+  // ------------------------------------------------- aviso no topo
+
+  /*
+   * No alto e no centro da reunião: diz se ela está sendo gravada, o que falta e como resolver. Grande enquanto
+   * falta alguma coisa; com tudo certo, encolhe sozinho para uma linha (ele aparece no vídeo gravado).
+   * Recolhido pela pessoa, fica na linha até a situação mudar. As frases estão em C.avisoDaReuniao.
+   */
+  const aviso = { chave: '', recolhido: '', encolheEm: 0 };
+
+  function situacaoDaReuniao() {
+    const agora = Date.now();
+    const gravando = g.estado === 'gravando';
+    const trilhaDoMic = g.mic?.getAudioTracks()[0];
+    return {
+      recarregar: !contextoValido(),
+      estado: g.estado,
+      // gravando, o botão de sair pode sumir por um instante; fora disso, quem saiu não precisa ler que ela "parou"
+      naChamada: gravando ? foraDaChamada < 2 : estaNaChamada(),
+      jaGravou,
+      legendas: legendasAgora(),
+      falas: [...g.falas.values()].filter((f) => f.texto).length,
+      semFalaMs: g.ultimaFalaEm ? agora - g.ultimaFalaEm : 0,
+      microfone: !gravando ? '' : trilhaDoMic?.readyState !== 'live' ? 'sem' : microfoneMudo() ? 'mudo' : 'ok',
+      paradoMs: gravando ? agora - g.ultimoPedacoEm : 0,
+      erroAoGuardar: gravando && agora - g.erroEm < 60000 ? g.erroAoGuardar : '',
+      ...crm,
+    };
+  }
+
+  const ACOES_DO_AVISO = {
+    gravar: () => comecar(),
+    parar: () => parar('parou'),
+    legendas: () => aoClicarLegendas(),
+    diagnostico: () => copiarDiagnostico(),
+    conectar: () => chrome.runtime.sendMessage({ tipo: 'conectar-conta', por: 'crm' }).catch(() => {}),
+    recolher: () => recolherAviso(),
+  };
+
+  function recolherAviso() {
+    aviso.recolhido = aviso.chave;
+    atualizarAviso();
+  }
+
+  function abrirAviso() {
+    Object.assign(aviso, { recolhido: '', encolheEm: Date.now() + 20000 });
+    atualizarAviso();
+  }
+
+  function montarAviso() {
+    const botao = (a, classe) => el('button', { class: classe, onclick: () => ACOES_DO_AVISO[a.tipo]() }, a.texto);
+    const linha = () => {
+      const l = { marca: el('span', { class: 'aviso-marca', 'aria-hidden': 'true' }), nome: el('b'), texto: el('span'), acao: el('span', { class: 'aviso-mini' }) };
+      l.li = el('li', {}, l.marca, el('span', {}, l.nome, ' ', l.texto), l.acao);
+      return l;
+    };
+    const a = { linhas: [], acoes: '' };
+    a.curto = el('button', { class: 'aviso-curto', title: 'Ver os detalhes', onclick: abrirAviso }, el('span', { class: 'aviso-ponto' }), (a.textoCurto = el('span')), (a.tempoCurto = el('span', { class: 'aviso-tempo' })), icone('abrir', 18));
+    a.cartao = el(
+      'div',
+      { class: 'aviso-cartao' },
+      el('div', { class: 'aviso-topo' }, el('span', { class: 'aviso-ponto' }), (a.titulo = el('span', { class: 'aviso-titulo', role: 'status' })), (a.tempo = el('span', { class: 'aviso-tempo' })), el('button', { class: 'aviso-recolher', title: 'Encolher este aviso', 'aria-label': 'Encolher este aviso', onclick: recolherAviso }, icone('recolher', 20))),
+      (a.frase = el('p', { class: 'aviso-frase' })),
+      (a.itens = el('ul', { class: 'aviso-itens' })),
+      (a.botoes = el('div', { class: 'aviso-acoes' })),
+    );
+    a.caixa = el('section', { class: 'aviso', hidden: true, 'aria-label': 'Situação da gravação desta reunião' }, a.curto, a.cartao);
+    a.linha = linha;
+    a.botao = botao;
+    return a;
+  }
+
+  // Escreve só o que mudou: roda a cada segundo, e refazer os botões atrapalharia quem está clicando.
+  const escrever = (e, texto) => e.textContent !== texto && (e.textContent = texto);
+
+  function atualizarAviso() {
+    const a = ui?.aviso;
+    if (!a) return;
+    const d = C.avisoDaReuniao(situacaoDaReuniao());
+    a.caixa.hidden = !d;
+    if (!d) return;
+    const agora = Date.now();
+    if (d.chave !== aviso.chave) Object.assign(aviso, { chave: d.chave, recolhido: '', encolheEm: agora + 10000 });
+    else if (d.recolheSozinho && agora > aviso.encolheEm && !aviso.recolhido && !a.caixa.matches(':hover')) aviso.recolhido = d.chave;
+    a.caixa.dataset.tom = d.tom;
+    a.caixa.dataset.situacao = d.chave;
+    a.caixa.classList.toggle('recolhido', aviso.recolhido === d.chave);
+    const tempo = d.tempo ? C.formatarTempo(agora - g.inicio) : '';
+    escrever(a.titulo, d.titulo);
+    escrever(a.textoCurto, d.curto);
+    escrever(a.tempo, tempo);
+    escrever(a.tempoCurto, tempo);
+    escrever(a.frase, d.frase);
+    while (a.linhas.length < d.itens.length) a.linhas.push(a.linha());
+    if (a.itens.childElementCount !== d.itens.length) a.itens.replaceChildren(...a.linhas.slice(0, d.itens.length).map((l) => l.li));
+    d.itens.forEach((item, i) => {
+      const l = a.linhas[i];
+      l.li.dataset.bem = String(item.bem);
+      escrever(l.marca, item.bem === true ? '✓' : item.bem === false ? '✕' : '–');
+      escrever(l.nome, `${item.nome}:`);
+      escrever(l.texto, item.texto);
+      if (l.acao.dataset.tipo !== (item.acao?.tipo || '')) {
+        l.acao.dataset.tipo = item.acao?.tipo || '';
+        l.acao.replaceChildren(...(item.acao ? [a.botao(item.acao, 'aviso-acao-mini')] : []));
+      }
+    });
+    const acoes = JSON.stringify(d.acoes);
+    if (a.acoes !== acoes) {
+      a.acoes = acoes;
+      a.botoes.replaceChildren(...d.acoes.map((x) => a.botao(x, x.principal ? 'aviso-acao principal' : 'aviso-acao')));
+    }
+    // se a pessoa arrastou o painel para o alto da tela, o aviso fica logo abaixo dele e do balão dele
+    const p = ui.painel.getBoundingClientRect();
+    const meio = window.innerWidth / 2;
+    const metade = a.caixa.offsetWidth / 2 + 8;
+    const topo = p.top < 90 && p.right > meio - metade && p.left < meio + metade ? Math.max(p.bottom, ui.balao.getBoundingClientRect().bottom) + 10 : 12;
+    a.caixa.style.top = `${Math.round(topo)}px`;
   }
 
   // ------------------------------------------------------------ arrasto
@@ -1248,9 +1448,12 @@
     true,
   );
 
-  let foraDaChamada = 0;
   setInterval(() => {
-    if (!contextoValido()) return; // extensão atualizada: o botão avisa para recarregar a página
+    if (!contextoValido()) {
+      foraDaChamada = estaNaChamada() ? 0 : foraDaChamada + 1;
+      atualizarAviso(); // extensão atualizada: o aviso manda recarregar a página
+      return;
+    }
     if (estaNaChamada()) {
       foraDaChamada = 0;
       if (!host) montar();
@@ -1262,6 +1465,7 @@
       }
     }
     if (g.estado === 'gravando') render();
+    else atualizarAviso();
   }, 1000);
 
 })();

@@ -18,6 +18,7 @@ Esta página não vai no pacote para os vendedores (o pacote leva `COMO-INSTALAR
 - Conta que se conecta sozinha (desde a 1.0.15): o CRM, aberto no mesmo Chrome, pergunta `situacao` e, se vier `podeSozinho` (ninguém entrou nem saiu de propósito), pede a sessão ao servidor e manda `entrar` com `automatico: true`. Nesse caso, o que já estava gravado fica só no computador (`segurarAsDeAntes` em `lib/na-nuvem.js`), porque ninguém avisou a pessoa quando ela gravou; sessão vencida que volta para a mesma conta segue de onde parou. Sem conta, o cartão no Meet convida uma vez por dia.
 - Login único: só o endereço do CRM fala com o gravador (`externally_connectable` no `manifest.json`), e só as páginas das reuniões podem pedir uma sessão. Elas recebem uma própria, que acaba junto com a dele (`emprestarSessao` em `lib/nuvem.js`).
 - O `key` do `manifest.json` deixa o ID da extensão fixo (`bpdgdminipjfbidobbhondknoococgoa`) em qualquer pasta: é isso que mantém as reuniões quando a pasta é atualizada.
+- O aviso no topo do Meet (desde a 1.0.16; `atualizarAviso` em `content/meet.js`) roda a cada segundo; o que ele diz em cada situação está em `avisoDaReuniao`, em `lib/comum.js`, pura e testada. Situação nova muda a `chave`, e é isso que reabre um aviso recolhido. Só diz "sendo gravada" se chegou pedaço novo do vídeo nos últimos 30 s.
 
 ## Pontos frágeis
 
