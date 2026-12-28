@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { depoisDeNaoIr, escolher, esperandoConta, ESPERA_AO_TERMINAR_MS, marcaDoConteudo, nuvemAoComecar, nuvemAoTerminar, oQueFalta, proximaDaNuvem, quandoVoltar, restoDaApagada, salaParaMandar, situacaoNaNuvem } from '../lib/na-nuvem.js';
+import { depoisDeNaoIr, escolher, esperandoConta, ESPERA_AO_TERMINAR_MS, marcaDoConteudo, nuvemAoComecar, nuvemAoTerminar, oQueFalta, proximaDaNuvem, quandoVoltar, restoDaApagada, salaParaMandar, segurarAsDeAntes, situacaoNaNuvem } from '../lib/na-nuvem.js';
 
 const AGORA = 1_800_000_000_000;
 const CONTA = 'ana@ibpo.com.br';
@@ -124,6 +124,24 @@ test('a guardada na versão antiga nunca leva a sala, nem quando vai de novo; ti
   assert.equal(salaParaMandar({ codigo: 'abc-defg-hij', nuvem: { ...antiga, sala: '' } }), '');
   assert.equal(salaParaMandar({ codigo: 'abc-defg-hij', nuvem: escolher(escolher(antiga, false), true) }), 'abc-defg-hij');
   assert.equal(salaParaMandar({ codigo: 'abc-defg-hij', nuvem: nuvemAoComecar() }), 'abc-defg-hij');
+});
+
+test('conectada sozinha, a conta não leva o que já estava gravado', () => {
+  const terminou = nuvemAoTerminar({ nuvem: nuvemAoComecar() }, 1000);
+  const [a, ...resto] = segurarAsDeAntes([
+    reuniao({ id: 'a', nuvem: terminou }),
+    reuniao({ id: 'gravando', status: 'gravando', nuvem: nuvemAoComecar() }),
+    reuniao({ id: 'mandou-enviar', nuvem: escolher(undefined, true) }),
+    reuniao({ id: 'ja-ia', nuvem: { ...terminou, conta: CONTA } }),
+    reuniao({ id: 'fora', nuvem: escolher(undefined, false) }),
+    reuniao({ id: 'antiga', nuvem: undefined }),
+  ]);
+  assert.equal(resto.length, 0);
+  assert.equal(a.id, 'a');
+  assert.equal(a.nuvem.estado, 'fora');
+  assert.equal(a.nuvem.tirar, undefined);
+  assert.equal(oQueFalta(reuniao({ nuvem: a.nuvem }), CONTA), null);
+  assert.deepEqual(situacaoNaNuvem(reuniao({ nuvem: a.nuvem }), CONTA).acoes, ['enviar']);
 });
 
 test('conta quantas reuniões só esperam a pessoa abrir a conta', () => {

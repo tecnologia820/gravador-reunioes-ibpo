@@ -1230,6 +1230,7 @@ function textoDaConta() {
 function pedirConta(depois, nova = false) {
   const d = $('#compartilhar');
   const campo = (rotulo, props, ajuda) => el('label', { class: 'campo' }, el('span', { texto: rotulo }), el('input', { required: true, ...props }), ajuda && el('small', { texto: ajuda }));
+  const pelo = (nome, href) => el('a', { class: 'link', href, target: '_blank', rel: 'noreferrer' }, `pelo ${nome}`);
   const erro = el('p', { class: 'pequeno perigo', role: 'alert' });
   const enviar = el('button', { class: 'botao botao-primario' }, nova ? 'Criar conta' : 'Entrar');
   const form = el(
@@ -1252,7 +1253,7 @@ function pedirConta(depois, nova = false) {
     },
     el('h2', { id: 'compartilhar-titulo', texto: nova ? 'Criar a sua conta' : 'Entre na sua conta da iBPO' }),
     el('p', { class: 'pequeno', texto: textoDaConta() }),
-    el('p', { class: 'pequeno' }, 'Atende leads no CRM? ', el('a', { class: 'link', href: nuvem.CONECTAR_NO_CRM, target: '_blank', rel: 'noreferrer' }, 'Entrar pelo CRM'), ', sem outra senha.'),
+    el('p', { class: 'pequeno' }, 'Usa o CRM? Entre ', pelo('CRM', nuvem.CONECTAR.crm), ', sem outra senha.'),
     nova && campo('Seu nome', { name: 'nome', autocomplete: 'name', maxlength: 80 }),
     campo('E-mail da iBPO', { name: 'email', type: 'email', autocomplete: 'username' }),
     campoDaSenha(nova),
@@ -1777,8 +1778,8 @@ async function recarregar() {
   mostrarFaixaDaLeve();
 }
 
-/** A pessoa conectou pela página do CRM, noutra aba: a janela que pedia a conta segue sozinha. */
-async function entrouPeloCrm() {
+/** A pessoa conectou pelo CRM, noutra aba: a janela que pedia a conta segue sozinha. */
+async function entrouPorFora() {
   await $('#compartilhar[open] form')?.aoEntrar?.();
   await conferirLeads();
 }
@@ -1800,7 +1801,7 @@ async function conferirLeads() {
 let timerDeRecarga = null;
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.tipo !== 'mudou') return false;
-  if (msg.entrou) entrouPeloCrm();
+  if (msg.entrou) entrouPorFora();
   clearTimeout(timerDeRecarga);
   timerDeRecarga = setTimeout(() => recarregar().then(atualizarEspaco), 300);
   return false;

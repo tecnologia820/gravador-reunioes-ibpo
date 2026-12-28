@@ -17,6 +17,16 @@ Pronto. Abre uma página de boas-vindas. Se você já estava com o Meet aberto, 
 >
 > Se o Chrome perguntar se quer desativar extensões do modo desenvolvedor, feche o aviso (X). Não desative.
 
+## Conectar a sua conta
+
+Usa o **CRM**? Não precisa criar conta nem senha: com a extensão instalada, abra o CRM no mesmo Chrome, já logado. Ela se conecta sozinha, e um aviso conta o que passa a acontecer.
+
+- Entrou numa reunião antes disso? O botão da iBPO oferece **Conectar pelo CRM** ali mesmo.
+- Não conectou? Veja o motivo em https://crm.ibpo.com.br/gravador e use o botão **Conectar**.
+- Já tinha conta com senha? Nada muda: continue com ela.
+- As reuniões gravadas antes de a conta se conectar sozinha ficam só no seu computador. Para mandar uma, abra a reunião e clique em **Enviar para a nuvem**.
+- Saiu da conta, em **Trocar de conta**? A extensão respeita, e não conecta de novo sozinha.
+
 ## Gravar uma reunião
 
 1. Entre na reunião do Meet. O botão da iBPO aparece no canto de baixo, à esquerda (dá para arrastar pela logo).
@@ -50,7 +60,7 @@ Dá para desligar as cópias nos Ajustes.
 
 ## Reunião de um lead do CRM
 
-Você atende leads? No CRM, abra **Agendamentos › Conectar o gravador** e clique em **Conectar**. A extensão entra na sua conta sozinha, sem outra senha.
+Vale para quem atende leads, com a conta conectada pelo CRM.
 
 - Entre na reunião **pelo link do compromisso** e clique em **Gravar**. O nome do lead aparece ao lado do botão.
 - Ao terminar, o resumo e a transcrição vão sozinhos para a ficha do lead, em **Reuniões gravadas**.
@@ -68,7 +78,7 @@ Com a sua conta da iBPO aberta, a **transcrição e o resumo** de cada reunião 
 
 ## Compartilhar uma reunião por link
 
-Em **Minhas reuniões**, abra a reunião e clique em **Compartilhar**. Na primeira vez, crie a sua conta com o e-mail da iBPO, uma senha e o **código da equipe** (peça para a Matriz; ele só é pedido essa vez).
+Em **Minhas reuniões**, abra a reunião e clique em **Compartilhar**. Sem conta ainda, entre pelo CRM. Se você não usa o CRM, crie a sua com o e-mail da iBPO, uma senha e o **código da equipe** (peça para a Matriz; ele só é pedido essa vez).
 
 - **Só quem é da iBPO**: quem já entrou na extensão abre o link direto, sem digitar a senha. Sem a extensão, a página pede a conta da iBPO.
 - **Qualquer pessoa com o link**: serve para o cliente, que vê sem conta. Quem recebe o link pode repassar.

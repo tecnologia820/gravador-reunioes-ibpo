@@ -1091,10 +1091,21 @@
     mostrarLead();
   }
 
-  /** O nome do lead ao lado de Gravar: o link desta sala é de um compromisso dele no CRM. Sem conta ou sem lead, nada aparece. */
+  document.addEventListener('visibilitychange', () => !document.hidden && ui && g.semConta && contextoValido() && mostrarLead());
+
+  /**
+   * O nome do lead ao lado de Gravar: o link desta sala é de um compromisso dele no CRM. Sem lead, nada aparece.
+   * Sem conta, convida a conectar, e confere de novo quando a pessoa volta para esta aba.
+   */
   async function mostrarLead() {
     const sala = C.codigoDaSala(location.href);
     const r = sala && (await chrome.runtime.sendMessage({ tipo: 'lead-da-sala', sala }).catch(() => null));
+    if (r?.convidar && g.estado === 'pronto') {
+      const por = (texto, por) => ({ texto, acao: () => chrome.runtime.sendMessage({ tipo: 'conectar-conta', por }).catch(() => {}) });
+      balao('info', 'Conecte a sua conta da iBPO, sem outra senha: a transcrição das próximas reuniões vai para a nuvem, e o Claude acha depois.', 30000, por('Conectar pelo CRM', 'crm'));
+    }
+    if (g.semConta && r && !r.semConta && g.estado === 'pronto') balao('sucesso', 'Conta conectada. Pode gravar.', 6000);
+    if (r) g.semConta = Boolean(r.semConta);
     if (!r?.lead || !ui || sala !== C.codigoDaSala(location.href)) return;
     ui.lead.textContent = r.lead.nome;
     ui.lead.title = `Reunião de ${r.lead.nome}: a gravação aparece na ficha do lead no CRM`;

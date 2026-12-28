@@ -673,22 +673,40 @@ chrome.runtime.onConnect.addListener((porta) => {
 // Só o endereço do CRM consegue falar com o gravador (externally_connectable, no manifest), e nunca de
 // dentro de outro site. A sessão só é emprestada às páginas das reuniões, que não têm login próprio.
 const PAGINA_DAS_REUNIOES = /^\/(reuniao\.html$|reunioes\/)/;
-const DO_CRM = {
-  'emprestar-sessao': async (_, sender) => ({ sessao: PAGINA_DAS_REUNIOES.test(new URL(sender.url).pathname) ? await nuvem.emprestarSessao().catch(() => '') : '' }),
-  situacao: async () => ({ versao: chrome.runtime.getManifest().version, conta: (await nuvem.lerSessao())?.email || '', esperando: naNuvem.esperandoConta(await db.listarReunioes()) }),
+const DAS_PAGINAS = {
+  async 'emprestar-sessao'(_, sender) {
+    const { origin, pathname } = new URL(sender.url);
+    return { sessao: origin === new URL(nuvem.MINHA_AREA).origin && PAGINA_DAS_REUNIOES.test(pathname) ? await nuvem.emprestarSessao().catch(() => '') : '' };
+  },
+  situacao: async () => ({
+    versao: chrome.runtime.getManifest().version,
+    conta: (await nuvem.lerSessao())?.email || '',
+    esperando: naNuvem.esperandoConta(await db.listarReunioes()),
+    podeSozinho: await nuvem.podeConectarSozinho(),
+  }),
   async entrar(msg) {
-    await nuvem.entrarPeloCrm(msg.sessao);
+    const automatico = msg.automatico === true;
+    if (automatico && !(await nuvem.podeConectarSozinho())) return { ok: false };
+    const ficaram = await nuvem.entrarDeFora(msg.sessao, { automatico });
     chrome.runtime.sendMessage({ tipo: 'mudou', entrou: true }).catch(() => {});
     continuarNuvem();
-    return { ok: true };
+    return { ok: true, ficaram };
   },
 };
 chrome.runtime.onMessageExternal.addListener((msg, sender, responder) => {
-  const atender = Object.hasOwn(DO_CRM, msg?.tipo ?? '') && DO_CRM[msg.tipo];
+  const atender = Object.hasOwn(DAS_PAGINAS, msg?.tipo ?? '') && DAS_PAGINAS[msg.tipo];
   if (!atender || sender.frameId !== 0) return false;
   atender(msg, sender).then(responder, (e) => responder({ erro: String(e?.message || e) }));
   return true;
 });
+
+/** De quem é a reunião desta sala. Sem conta, `convidar` diz se é hora de lembrar a pessoa: uma vez por dia. */
+async function leadDaSala(sala) {
+  if (!(await nuvem.podeConectarSozinho())) return { lead: (await nuvem.leadsDasReunioes([{ codigo: sala, inicio: Date.now() }])).leads[0] };
+  const convidar = Date.now() - ((await db.lerAjuste('convite-da-conta')) || 0) > 20 * 3_600_000;
+  if (convidar) await db.salvarAjuste('convite-da-conta', Date.now());
+  return { semConta: true, convidar };
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   if (!msg || msg.alvo === 'offscreen') return false;
@@ -697,11 +715,12 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
     return false;
   }
   if (msg.tipo === 'lead-da-sala' && msg.sala) {
-    nuvem.leadsDasReunioes([{ codigo: msg.sala, inicio: Date.now() }]).then(
-      ({ leads }) => responder({ lead: leads[0] }),
-      () => responder(null),
-    );
+    leadDaSala(msg.sala).then(responder, () => responder(null));
     return true;
+  }
+  if (msg.tipo === 'conectar-conta' && Object.hasOwn(nuvem.CONECTAR, msg.por)) {
+    chrome.tabs.create({ url: nuvem.CONECTAR[msg.por] });
+    return false;
   }
   if (msg.tipo === 'conferir') {
     fecharGravacoesSoltas()
