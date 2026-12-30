@@ -118,6 +118,13 @@
       <form method="dialog" id="form-ajustes">
         <h2>Ajustes</h2>
         <label class="opcao"
+          ><input type="checkbox" name="transcreverSozinho" />
+          <span
+            ><strong>Começar a transcrição sozinha ao entrar em uma reunião do Meet</strong
+            ><small>Guarda só o que foi falado, mesmo se ninguém clicar em Gravar. O vídeo continua dependendo do botão Gravar. Vale para toda reunião do Meet neste Chrome.</small></span
+          ></label
+        >
+        <label class="opcao"
           ><input type="checkbox" name="salvarNoPc" />
           <span><strong>Salvar uma cópia em Downloads › Reuniões iBPO ao terminar</strong><small>A transcrição e o vídeo leve ficam prontos em segundos.</small></span></label
         >
@@ -158,9 +165,9 @@
         >
         <label class="opcao"
           ><input type="checkbox" name="avisarNoChat" />
-          <span><strong>Avisar no chat da reunião ao começar a gravar</strong><small>Por transparência com os participantes (LGPD).</small></span></label
+          <span><strong>Avisar no chat da reunião ao começar a gravar ou transcrever</strong><small>Por transparência com os participantes (LGPD).</small></span></label
         >
-        <label class="campo"><span>Texto do aviso</span><textarea name="textoDoAviso" rows="2" maxlength="300"></textarea></label>
+        <label class="campo"><span>Texto do aviso ao gravar</span><textarea name="textoDoAviso" rows="2" maxlength="300"></textarea></label>
         <div class="ajustes-rodape">
           <div class="versao">
             <span id="versao"></span>

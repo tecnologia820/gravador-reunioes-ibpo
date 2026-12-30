@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atualizar o gravador · iBPO</title>
+    <link rel="icon" href="icons/icone-32.png" />
+    <link rel="stylesheet" href="reunioes.css" />
+    <link rel="stylesheet" href="atualizar.css" />
+  </head>
+  <body>
+    <header class="topo">
+      <div class="topo-marca">
+        <img src="img/logo-ibpo.png" alt="iBPO" class="logo" />
+        <span class="topo-divisor" aria-hidden="true"></span>
+        <div>
+          <h1>Atualizar o gravador</h1>
+          <p>Gravador de Reuniões iBPO</p>
+        </div>
+      </div>
+    </header>
+    <main class="atualizar">
+      <section class="cartao" id="cartao">
+        <p class="selo" id="selo">Procurando versão nova…</p>
+        <h2 id="titulo">Um instante</h2>
+        <p id="texto" class="texto"></p>
+        <div id="notas" class="notas" hidden></div>
+        <ol id="passos" class="passos" hidden>
+          <li><div><strong>Clique em “Atualizar agora”</strong><span>O Chrome vai pedir para você escolher uma pasta.</span></div></li>
+          <li><div><strong>Escolha a pasta “gravador-reunioes-ibpo”</strong><span>É a pasta que você instalou no Chrome (em Documentos, se seguiu o passo a passo). Confirme que a extensão pode editar os arquivos dela.</span></div></li>
+          <li><div><strong>Pronto</strong><span>O gravador instala a versão nova e se reinicia. Suas reuniões continuam aqui. Depois, recarregue a página do Meet (F5) se estiver com uma aberta.</span></div></li>
+        </ol>
+        <div id="progresso" class="progresso" hidden><div id="barra"></div></div>
+        <p id="etapa" class="etapa"></p>
+        <div class="botoes">
+          <a href="reunioes.html" class="botao botao-claro">Agora não</a>
+          <button id="atualizar" class="botao botao-primario" hidden>Atualizar agora</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="atualizar.js"></script>
+  </body>
+</html>

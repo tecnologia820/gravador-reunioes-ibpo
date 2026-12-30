@@ -29,21 +29,25 @@ Usa o **CRM**? Não precisa criar conta nem senha: com a extensão instalada, ab
 
 ## Gravar uma reunião
 
-1. Entre na reunião do Meet. No alto da tela, no centro, um aviso vermelho diz que a reunião **não está sendo gravada**.
-2. Clique em **Gravar agora** (ou em **Gravar**, no botão da iBPO, no canto de baixo à esquerda; ele dá para arrastar pela logo).
+1. Entre na reunião do Meet. A **transcrição começa sozinha**: o gravador liga as legendas do Meet e guarda o que cada um fala. No alto da tela, no centro, um aviso amarelo diz que está transcrevendo, mas que o **vídeo não está sendo gravado**.
+2. Para ter também o vídeo, clique em **Gravar agora** (ou em **Gravar**, no botão da iBPO, no canto de baixo à esquerda; ele dá para arrastar pela logo).
 3. O Chrome pergunta se pode compartilhar a guia. Deixe ligado **Compartilhar áudio da guia** e clique em **Compartilhar**.
-4. As legendas do Meet ligam sozinhas: a transcrição sai delas. Deixe-as ligadas até o fim.
-5. Para terminar, é só **sair da reunião** (ou clicar em **Parar**). A gravação é salva sozinha.
+4. Deixe as legendas ligadas até o fim: a transcrição sai delas.
+5. Para terminar, é só **sair da reunião** (ou clicar em **Parar**). Tudo é salvo sozinho.
+
+Esqueceu de gravar? O que foi falado está guardado do mesmo jeito, só sem o vídeo. Clicou em Gravar no meio? O vídeo entra na mesma reunião, a partir daquele momento, e a transcrição vai desde o começo.
+
+**Não quer transcrever uma reunião** (uma conversa pessoal, por exemplo)? No aviso do alto, clique em **Não transcrever**. O que já tinha sido escrito fica só no seu computador, e o balão tem o botão para apagar. Para que nenhuma reunião comece sozinha, desligue **Começar a transcrição sozinha** nos **Ajustes** (a engrenagem, em Minhas reuniões).
 
 O aviso do alto diz como estão o vídeo, a transcrição, as legendas, o seu microfone e o lead:
 
-- **Vermelho:** não está gravando. Se não vai gravar, clique em **Não vou gravar**: ele encolhe para uma linha.
-- **Amarelo:** está gravando, mas falta alguma coisa, como ligar as legendas. O botão para resolver está no próprio aviso.
+- **Vermelho:** nada está sendo guardado. O botão para resolver está no próprio aviso. Se for de propósito, clique em **Não vou gravar**: ele encolhe para uma linha.
+- **Amarelo:** está só transcrevendo, sem vídeo (se for o que você quer, clique em **Só a transcrição**), ou está gravando, mas falta alguma coisa, como ligar as legendas. O botão para resolver está no próprio aviso.
 - **Escuro:** tudo certo. Em 10 segundos ele encolhe para uma linha, e volta a crescer se algo parar.
 
 Os outros participantes não veem o aviso, a não ser que você compartilhe a sua tela inteira ou esta guia. Ele aparece no vídeo gravado.
 
-Enquanto grava, o botão mostra o tempo, e o ícone de legenda fica verde enquanto a transcrição corre (passe o mouse para ver quantas falas já foram). Ao começar, o balão do gravador tem o botão **Avisar no chat**, que escreve no chat do Meet que a reunião está sendo gravada. Avise os participantes: é uma questão de transparência e de LGPD.
+Enquanto grava, o botão mostra o tempo, e o ícone de legenda fica verde enquanto a transcrição corre (passe o mouse para ver quantas falas já foram). Ao começar, o balão do gravador tem o botão **Avisar no chat**, que escreve no chat do Meet que a reunião está sendo gravada. Enquanto só transcreve, o mesmo botão fica no aviso do alto. Avise os participantes: é uma questão de transparência e de LGPD.
 
 > Não clique em "Parar de compartilhar" na faixa do Chrome: isso encerra a gravação.
 

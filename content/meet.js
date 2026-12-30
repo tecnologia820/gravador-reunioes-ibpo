@@ -1,7 +1,8 @@
 /*
  * Gravador de Reuniões iBPO — dentro do Google Meet.
  *
- * Mostra o botão "Gravar" quando a pessoa está na chamada. Ao gravar:
+ * Ao entrar na chamada, a transcrição começa sozinha: liga as legendas do Meet e guarda só o texto
+ * (o Chrome não deixa gravar a tela sem a pessoa clicar). O botão "Gravar" acrescenta o vídeo. Ao gravar:
  *  - pede ao Chrome a captura DESTA aba (a pessoa confirma "Compartilhar");
  *  - mistura o áudio da aba (os outros) com o microfone (a própria pessoa),
  *    respeitando o "mudo" do Meet;
@@ -31,10 +32,14 @@
   // ------------------------------------------------------------- ajustes
 
   let config = { ...C.CONFIG_PADRAO };
+  let ajustesLidos = false; // antes disso não dá para saber se é para transcrever sozinho
+  let naoTranscrever = null; // { sala, em }: a pessoa disse "Não transcrever" nesta sala
   chrome.storage.local
-    .get(['config', 'posicaoDoPainel'])
-    .then(({ config: c, posicaoDoPainel }) => {
+    .get(['config', 'posicaoDoPainel', 'naoTranscrever'])
+    .then(({ config: c, posicaoDoPainel, naoTranscrever: n }) => {
       config = { ...C.CONFIG_PADRAO, ...(c || {}) };
+      naoTranscrever = n || null;
+      ajustesLidos = true;
       if (posicaoDoPainel) posicao = posicaoDoPainel;
       aplicarPosicao();
       render();
@@ -229,14 +234,21 @@
 
   let g = gravacaoNova();
   let jaGravou = false; // nesta chamada: se a gravação parar, o aviso do topo diz que parou
+  let paradaDeProposito = false; // parou de gravar sem sair da chamada: a transcrição não recomeça sozinha
   let foraDaChamada = 0; // segundos seguidos sem o botão de sair (o vigia, no fim do arquivo)
   const crm = { lead: '', semConta: undefined }; // o que se sabe da conta e do lead desta sala
 
   function gravacaoNova() {
     return {
-      estado: 'pronto', // pronto | iniciando | gravando | parando | salvando | salva
+      estado: 'pronto', // pronto | transcrevendo | iniciando | gravando | parando | salvando | salva
+      soTexto: false, // transcrevendo sem vídeo (continua valendo enquanto o Chrome pede para compartilhar)
+      registrada: false, // já existe em Minhas reuniões: a de só texto nasce na primeira fala
+      continua: false, // continua a transcrição que parou há pouco nesta mesma sala
+      dispensada: false, // "Não transcrever"
+      avisados: false, // o aviso já foi para o chat
       id: null,
       inicio: 0,
+      gravandoDesde: 0, // quando o vídeo começou (pode ser depois da transcrição)
       seq: 0,
       modo: 'video',
       mime: '',
@@ -269,6 +281,9 @@
     };
   }
 
+  // As legendas estão sendo lidas agora, com ou sem vídeo?
+  const captando = () => g.estado === 'gravando' || g.soTexto;
+
   function dadosDaReuniao() {
     const codigo = C.codigoDaSala(location.href);
     return {
@@ -280,6 +295,7 @@
       modo: g.modo,
       mime: g.mime,
       avisos: g.avisos,
+      ...(g.gravandoDesde > g.inicio ? { videoDesdeMs: g.gravandoDesde - g.inicio } : {}),
     };
   }
 
@@ -351,7 +367,17 @@
     if (!g.sujas.size || !g.id) return;
     const falas = [...g.sujas].map((id) => ({ ...g.falas.get(id) })).filter((f) => f.texto);
     g.sujas.clear();
-    if (falas.length) enfileirar(() => postar({ tipo: 'falas', falas }));
+    if (!falas.length) return;
+    registrar();
+    enfileirar(() => postar({ tipo: 'falas', falas }));
+  }
+
+  /** A reunião só de texto entra em Minhas reuniões quando alguém fala: entrar e sair não deixa nada na lista. */
+  function registrar() {
+    if (g.registrada) return;
+    g.registrada = true;
+    const msg = { tipo: g.continua ? 'retomar' : 'inicio', reuniao: dadosDaReuniao() };
+    enfileirar(() => postar(msg));
   }
 
   // ----------------------------------------------------- transcrição
@@ -408,7 +434,15 @@
       return;
     }
     const t = Date.now();
-    if (ligandoLegendas || !estaNaChamada() || t - g.ultimaTentativaDeLegenda < 12000) return;
+    if (ligandoLegendas || !estaNaChamada()) return;
+    if (g.soTexto && !botaoDeLegendas() && !botaoMaisOpcoes()) {
+      // Sala de espera, ou a barra ainda não apareceu: só a tecla C, de vez em quando, sem gastar as tentativas.
+      if (t - g.inicio < 5000 || t - g.ultimaTentativaDeLegenda < 30000) return;
+      g.ultimaTentativaDeLegenda = t;
+      ligarLegendas();
+      return;
+    }
+    if (t - g.ultimaTentativaDeLegenda < 12000) return;
     if (g.tentativasDeLegenda >= (g.legendasJaLigaram ? 2 : 8)) return;
     g.ultimaTentativaDeLegenda = t;
     g.tentativasDeLegenda++;
@@ -426,7 +460,7 @@
     render();
     if (g !== gravacao || g.estado !== 'gravando') return;
     // O aviso no chat fica no balão (o painel só tem o essencial); nos Ajustes dá para deixar automático.
-    const avisar = config.avisarNoChat ? null : { texto: 'Avisar no chat', acao: () => avisarNoChatComRetorno() };
+    const avisar = config.avisarNoChat || g.avisados ? null : { texto: 'Avisar no chat', acao: () => avisarNoChatComRetorno() };
     if (!temMicrofone) {
       balao('erro', 'Gravando, mas sem o seu microfone: a sua voz pode não entrar no arquivo (a transcrição continua).', 0, avisar);
     } else if (ligou) {
@@ -453,13 +487,116 @@
   function legendasAgora() {
     if (legendasLigadas()) {
       g.semLegendaDesde = 0;
-      return g.estado === 'gravando' && situacaoDasLegendas() === 'sem-leitura' ? 'sem-leitura' : 'ligadas';
+      return captando() && situacaoDasLegendas() === 'sem-leitura' ? 'sem-leitura' : 'ligadas';
     }
-    if (g.estado !== 'gravando') return 'desligadas';
+    if (!captando()) return 'desligadas';
     const agora = Date.now();
     if (agora < g.ligandoAte) return 'ligando';
     g.semLegendaDesde ||= agora;
     return g.legendasJaLigaram && agora - g.semLegendaDesde < 2500 ? 'ligadas' : 'desligadas';
+  }
+
+  // ----------------------------------------------- só a transcrição
+
+  let conferindoSala = false;
+  let pedida = false; // a pessoa clicou em transcrever: vale mesmo com o começo automático desligado
+
+  function podeTranscreverSozinho() {
+    if (!ajustesLidos || (config.transcreverSozinho === false && !pedida) || conferindoSala || g.dispensada) return false;
+    // depois de "Parar", só volta se a pessoa pedir; a que acabou porque a chamada caiu recomeça na volta
+    if (g.estado !== 'pronto' && !(g.estado === 'salva' && g.modo === 'texto')) return false;
+    return !paradaDeProposito && !C.naoTranscreverAinda(naoTranscrever, C.codigoDaSala(location.href));
+  }
+
+  async function comecarTranscricao() {
+    const sala = C.codigoDaSala(location.href);
+    const antes = g;
+    const estado = g.estado;
+    conferindoSala = true;
+    const aberta = await chrome.runtime.sendMessage({ tipo: 'transcricao-da-sala', sala }).catch(() => null);
+    conferindoSala = false;
+    // enquanto conferia, a pessoa pode ter clicado em Gravar ou saído
+    if (g !== antes || g.estado !== estado || !estaNaChamada()) return;
+    if (g.porta) g.porta.disconnect();
+    esconderBalao();
+    const agora = Date.now();
+    g = Object.assign(gravacaoNova(), {
+      estado: 'transcrevendo',
+      soTexto: true,
+      modo: 'texto',
+      id: aberta?.id || crypto.randomUUID(),
+      inicio: aberta?.inicio || agora,
+      proximaFala: aberta?.proximaFala || 0,
+      continua: Boolean(aberta),
+      ligandoAte: agora + 15000,
+    });
+    g.timers.push(setInterval(tiqueDoTexto, 700), setInterval(enviarFalas, 2500), setInterval(() => g.registrada && enfileirar(() => postar({ tipo: 'sinal' })), 20000));
+    render();
+  }
+
+  function tiqueDoTexto() {
+    if (!g.soTexto) return;
+    if (!contextoValido()) {
+      // extensão atualizada no meio: o aviso do topo manda recarregar; daqui em diante nada seria guardado
+      g.timers.forEach(clearInterval);
+      return;
+    }
+    lerETentarLigar();
+    // Nos Ajustes, "Avisar no chat" ligado: espera outra pessoa falar, porque quem entra depois não vê a mensagem.
+    if (config.avisarNoChat && !g.avisados && !g.avisando && [...g.falas.values()].some((f) => f.texto && !['Você', 'Sem nome', config.seuNome].includes(f.quem))) {
+      g.avisando = true;
+      avisarNoChatComRetorno();
+    }
+    render();
+  }
+
+  // Fim da transcrição sem vídeo. Sem nenhuma fala, não há o que guardar.
+  function pararTexto(motivo) {
+    if (!g.soTexto) return;
+    g.timers.forEach(clearInterval);
+    g.timers = [];
+    try {
+      lerLegendas();
+    } catch {
+      /* segue */
+    }
+    enviarFalas();
+    g.soTexto = false;
+    if (motivo === 'dispensou' && g.continua) registrar(); // o "não" vale também para a parte de antes
+    if (!g.registrada) {
+      g = Object.assign(gravacaoNova(), { dispensada: g.dispensada });
+      return render();
+    }
+    g.motivo = motivo;
+    encerrar();
+  }
+
+  /** "Não transcrever", no aviso do topo. O que já foi escrito fica só no computador, até a pessoa decidir. */
+  function pararDeTranscrever() {
+    lembrarNaoTranscrever({ sala: C.codigoDaSala(location.href), em: Date.now() });
+    g.dispensada = true;
+    pararTexto('dispensou');
+    if (g.estado === 'pronto') balao('sucesso', 'Certo: esta reunião não está sendo transcrita.', 0, { texto: 'Voltar a transcrever', acao: () => voltarATranscrever() });
+  }
+
+  function voltarATranscrever(id) {
+    if (!contextoValido()) return balao('erro', 'A extensão foi atualizada. Recarregue a página do Meet (F5) para transcrever.');
+    lembrarNaoTranscrever(null);
+    pedida = true;
+    paradaDeProposito = false;
+    if (id) chrome.runtime.sendMessage({ tipo: 'nuvem-escolher', id, enviar: true, esperar: true }).catch(() => {});
+    if (g.estado === 'pronto' || g.estado === 'salva') Object.assign(g, { dispensada: false, estado: 'pronto' }); // o vigia recomeça em até 1 segundo
+  }
+
+  function lembrarNaoTranscrever(n) {
+    naoTranscrever = n;
+    chrome.storage.local.set({ naoTranscrever: n }).catch(() => {});
+  }
+
+  async function apagarTexto(id) {
+    const r = await chrome.runtime.sendMessage({ tipo: 'apagar-transcricao', id }).catch(() => null);
+    if (r?.ok) balao('sucesso', 'Apagado: não ficou nada desta reunião.', 8000);
+    else balao('erro', 'Não consegui apagar por aqui. Abra a reunião e use Mais › Apagar reunião.', 0, { texto: 'Abrir', acao: () => abrirReunioes(id) });
   }
 
   // ---------------------------------------------------------- gravação
@@ -615,10 +752,19 @@
   }
 
   async function comecar() {
-    if (g.estado !== 'pronto' && g.estado !== 'salva') return;
+    if (!['pronto', 'transcrevendo', 'salva'].includes(g.estado)) return;
     if (!contextoValido()) return balao('erro', 'A extensão foi atualizada. Recarregue a página do Meet (F5) para gravar.');
-    if (g.porta) g.porta.disconnect();
-    g = gravacaoNova();
+    if (!g.soTexto) {
+      if (g.porta) g.porta.disconnect();
+      g = gravacaoNova();
+    }
+    // A chamada pode acabar com a janela do Chrome ainda aberta: a transcrição já foi salva, e a resposta não vale mais.
+    const esta = g;
+    const desistiu = () => g !== esta || g.estado !== 'iniciando';
+    const voltar = () => {
+      g.estado = g.soTexto ? 'transcrevendo' : 'pronto'; // sem o vídeo, a transcrição segue
+      render();
+    };
     aviso.recolhido = '';
     g.estado = 'iniciando';
     render();
@@ -644,8 +790,8 @@
       });
     } catch (e) {
       ctx?.close().catch(() => {});
-      g.estado = 'pronto';
-      render();
+      if (desistiu()) return;
+      voltar();
       return balao(
         'erro',
         e?.name === 'NotAllowedError'
@@ -654,12 +800,12 @@
       );
     }
 
+    if (desistiu()) return soltarMidia(tela, null, ctx);
     const audioDaAba = tela.getAudioTracks();
     if (!audioDaAba.length) {
       tela.getTracks().forEach((t) => t.stop());
       ctx?.close().catch(() => {});
-      g.estado = 'pronto';
-      render();
+      voltar();
       return balao('erro', 'Faltou o áudio: na janela do Chrome, deixe ligado “Compartilhar áudio da guia”. Sem ele, as vozes dos outros não entram.');
     }
 
@@ -669,6 +815,7 @@
     } catch {
       g.avisos.push('sem-microfone');
     }
+    if (desistiu()) return soltarMidia(tela, mic, ctx);
 
     try {
       if (!ctx) ctx = new AudioContext();
@@ -695,8 +842,12 @@
         videoBitsPerSecond: 1_000_000,
         audioBitsPerSecond: 96_000,
       });
-      Object.assign(g, { id: crypto.randomUUID(), inicio: Date.now(), modo: 'video', mime: gravador.mimeType || mime, gravador, tela, mic, ctx });
-      g.ultimoPedacoEm = Date.now();
+      const agora = Date.now();
+      // Já havia falas: o vídeo entra na mesma reunião, e os tempos delas continuam contando do começo.
+      if (g.soTexto) enviarFalas();
+      const naMesma = g.registrada;
+      Object.assign(g, { id: g.id || crypto.randomUUID(), inicio: naMesma ? g.inicio : agora, gravandoDesde: agora, modo: 'video', mime: gravador.mimeType || mime, gravador, tela, mic, ctx });
+      g.ultimoPedacoEm = agora;
 
       gravador.ondataavailable = (ev) => {
         if (!ev.data || !ev.data.size) return;
@@ -711,22 +862,24 @@
       // "Parar compartilhamento" na barra do Chrome encerra a gravação.
       for (const t of tela.getTracks()) t.addEventListener('ended', () => parar('parou'));
 
-      postar({ tipo: 'inicio', reuniao: dadosDaReuniao() });
+      if (naMesma) enfileirar(() => postar({ tipo: 'video', reuniao: dadosDaReuniao() }));
+      else postar({ tipo: 'inicio', reuniao: dadosDaReuniao() });
+      g.registrada = true;
       gravador.start(4000);
       try {
         g.leve = await gravarVersaoLeve(video, destino.stream.getAudioTracks()[0]);
       } catch (e) {
         console.warn(LOG, 'versão leve não começou', e);
       }
-      g.estado = 'gravando';
-      g.timers.push(setInterval(tique, 700), setInterval(enviarFalas, 2500));
+      g.timers.forEach(clearInterval); // os da transcrição sem vídeo
+      Object.assign(g, { estado: 'gravando', soTexto: false, timers: [setInterval(tique, 700), setInterval(enviarFalas, 2500)] });
       ligarLegendasAoComecar(g, Boolean(mic));
     } catch (e) {
       console.error(LOG, e);
       soltarVersaoLeve();
       g.repetidor?.parar();
       soltarMidia(tela, mic, ctx);
-      g.estado = 'pronto';
+      voltar();
       balao('erro', `Não consegui começar a gravar (${e?.message || e}).`);
     }
     render();
@@ -742,14 +895,18 @@
     } else if (parado < 15000) g.avisouParado = false;
     const mudo = microfoneMudo();
     if (g.ganhoMic) g.ganhoMic.gain.value = mudo === true ? 0 : 1; // mudo no Meet = mudo na gravação
+    lerETentarLigar();
+    render();
+  }
+
+  function lerETentarLigar() {
     try {
       lerLegendas();
     } catch (e) {
       console.warn(LOG, 'legendas', e);
     }
     ligarLegendasSePreciso();
-    informarLegendas();
-    render();
+    if (g.registrada) informarLegendas();
   }
 
   // O que aconteceu com as legendas fica guardado na reunião: sem falas, a tela diz o porquê.
@@ -763,6 +920,7 @@
   // Saiu da chamada e fechou a aba na hora: o último pedaço (até 4 s de vídeo) ainda está indo para
   // o gravador. Nesse instante, em geral menos de 1 segundo, o Chrome pergunta antes de fechar.
   addEventListener('beforeunload', (e) => {
+    if (g.soTexto || g.modo === 'texto') return enviarFalas(); // só texto: vai na hora, sem perguntar nada
     if (g.estado === 'parando' || (g.estado === 'salvando' && !g.entregue)) {
       e.preventDefault();
       e.returnValue = '';
@@ -774,6 +932,7 @@
     g.estado = 'parando';
     g.motivo = motivo;
     jaGravou = true;
+    paradaDeProposito = motivo !== 'saiu';
     g.timers.forEach(clearInterval);
     g.timers = [];
     try {
@@ -828,11 +987,26 @@
     g.estado = 'salva';
     const id = g.id;
     const n = Number(msg.totalFalas) || 0;
-    const salva = n ? `Reunião salva, com ${n} ${n === 1 ? 'fala transcrita' : 'falas transcritas'}.` : 'Reunião salva.';
+    const falas = `${n} ${n === 1 ? 'fala' : 'falas'}`;
+    if (g.dispensada) {
+      balao('sucesso', `Parei a transcrição. O que já tinha sido escrito (${falas}) está só neste computador e não vai para a nuvem.`, 0, { texto: 'Apagar o que foi escrito', acao: () => apagarTexto(id) }, { texto: 'Voltar a transcrever', acao: () => voltarATranscrever(id) });
+      return fecharPorta();
+    }
+    const salva = g.modo === 'texto' ? `Transcrição salva, com ${falas}. O vídeo não foi gravado.` : n ? `Reunião salva, com ${n} ${n === 1 ? 'fala transcrita' : 'falas transcritas'}.` : 'Reunião salva.';
     const abrir = { texto: 'Abrir', acao: () => abrirReunioes(id) };
     const mostraPor = msg.vaiParaANuvem ? 25000 : 12000;
     if (msg.vaiParaANuvem) balao('sucesso', `${salva} A transcrição vai para ${msg.lead ? `a ficha de ${msg.lead} no CRM em 5 minutos.` : 'a nuvem da iBPO em 5 minutos; se for de um lead do CRM, aparece na ficha dele.'}`, mostraPor, { texto: 'Não enviar esta reunião', acao: () => naoEnviar(id) }, abrir);
     else balao('sucesso', salva, mostraPor, abrir);
+    fecharPorta();
+    setTimeout(() => {
+      if (g.estado === 'salva' && g.id === id) {
+        g.estado = 'pronto';
+        render();
+      }
+    }, mostraPor);
+  }
+
+  function fecharPorta() {
     try {
       g.porta?.disconnect();
     } catch {
@@ -840,12 +1014,6 @@
     }
     g.porta = null;
     render();
-    setTimeout(() => {
-      if (g.estado === 'salva' && g.id === id) {
-        g.estado = 'pronto';
-        render();
-      }
-    }, mostraPor);
   }
 
   async function naoEnviar(id) {
@@ -905,7 +1073,7 @@
   }
 
   async function avisarNoChat() {
-    const texto = String(config.textoDoAviso || C.CONFIG_PADRAO.textoDoAviso).trim();
+    const texto = g.soTexto ? C.AVISO_SO_TRANSCRICAO : String(config.textoDoAviso || C.CONFIG_PADRAO.textoDoAviso).trim();
     let campo = campoDoChat();
     let abriu = false;
     if (!campo) {
@@ -929,10 +1097,14 @@
   }
 
   async function avisarNoChatComRetorno() {
+    const quem = g;
+    const oQue = g.soTexto ? 'transcrita' : 'gravada';
     const ok = await avisarNoChat().catch(() => false);
+    if (ok && oQue === 'transcrita') quem.avisados = true;
+    render();
     balao(
       ok ? 'sucesso' : 'erro',
-      ok ? 'Aviso de gravação enviado no chat da reunião.' : 'Não consegui escrever no chat. Avise os participantes de viva voz que a reunião está sendo gravada.',
+      ok ? 'Aviso enviado no chat da reunião.' : `Não consegui escrever no chat. Avise os participantes de viva voz que a reunião está sendo ${oQue}.`,
       ok ? 5000 : 10000,
     );
   }
@@ -1075,7 +1247,8 @@
     .gravar { background: #0b63f6; color: #fff; padding: 0 14px 0 11px; font-weight: 600; }
     .gravar:hover { background: #2a77ff; }
     .lead { display: none; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 10px 0 6px; color: #bdc1c6; }
-    .painel.com-lead[data-estado="pronto"] .lead { display: inline-block; }
+    .painel.com-lead:is([data-estado="pronto"], [data-estado="transcrevendo"]) .lead { display: inline-block; }
+    .painel[data-estado="transcrevendo"] .lead { max-width: 142px; } /* o ícone das legendas ocupa o resto */
     .ponto { width: 10px; height: 10px; border-radius: 50%; background: #ff5147; flex: none; }
     .gravar .ponto { box-shadow: 0 0 0 2px #fff; }
     .rec { display: inline-flex; align-items: center; gap: 8px; padding: 0 4px 0 2px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; }
@@ -1095,7 +1268,8 @@
     .giro { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.25); border-top-color: #8ab4f8; border-radius: 50%; animation: giro .8s linear infinite; }
     @keyframes giro { to { transform: rotate(360deg); } }
     .so-pronto, .so-espera, .so-gravando, .so-salva { display: none !important; }
-    .painel[data-estado="pronto"] .so-pronto,
+    .painel:is([data-estado="pronto"], [data-estado="transcrevendo"]) .so-pronto,
+    .painel[data-estado="transcrevendo"] .legendas,
     .painel[data-estado="iniciando"] .so-espera, .painel[data-estado="parando"] .so-espera, .painel[data-estado="salvando"] .so-espera,
     .painel[data-estado="gravando"] .so-gravando,
     .painel[data-estado="salva"] .so-salva { display: inline-flex !important; }
@@ -1142,7 +1316,7 @@
       { class: 'painel', 'data-estado': 'pronto', role: 'toolbar', 'aria-label': 'Gravador de reuniões iBPO' },
       // Só o essencial, como o tl;dv: a logo (que arrasta) e Gravar. "Minhas reuniões" abre pelo ícone da extensão.
       (ui.alca = el('span', { class: 'marca', title: 'Gravador de Reuniões iBPO · arraste para mudar de lugar' }, 'i', el('b', { texto: 'bpo' }))),
-      (ui.gravar = el('button', { class: 'gravar so-pronto', title: 'Gravar o vídeo e transcrever esta reunião', onclick: () => comecar() }, el('span', { class: 'ponto' }), 'Gravar')),
+      (ui.gravar = el('button', { class: 'gravar so-pronto', title: 'Gravar o vídeo desta reunião', onclick: () => comecar() }, el('span', { class: 'ponto' }), 'Gravar')),
       (ui.lead = el('span', { class: 'lead' })),
       el('span', { class: 'espera so-espera' }, el('span', { class: 'giro' }), (ui.textoEspera = el('span', { texto: 'Confirme no Chrome…' }))),
       el('span', { class: 'rec so-gravando' }, el('span', { class: 'ponto pulsa' }), (ui.tempo = el('span', { texto: '00:00' }))),
@@ -1175,7 +1349,7 @@
   async function mostrarLead() {
     const sala = C.codigoDaSala(location.href);
     const r = sala && (await chrome.runtime.sendMessage({ tipo: 'lead-da-sala', sala }).catch(() => null));
-    if (crm.semConta && r && !r.semConta && g.estado === 'pronto') balao('sucesso', 'Conta conectada. Pode gravar.', 6000);
+    if (crm.semConta && r && !r.semConta && ['pronto', 'transcrevendo'].includes(g.estado)) balao('sucesso', 'Conta conectada. Pode gravar.', 6000);
     if (r && sala === C.codigoDaSala(location.href)) Object.assign(crm, { semConta: Boolean(r.semConta), lead: r.lead?.nome || '' });
     atualizarAviso();
     if (!r?.lead || !ui || sala !== C.codigoDaSala(location.href)) return;
@@ -1190,6 +1364,8 @@
     host = null;
     ui = null;
     jaGravou = false;
+    paradaDeProposito = pedida = false;
+    g.dispensada = false;
     Object.assign(aviso, { chave: '', recolhido: '' });
     Object.assign(crm, { lead: '', semConta: undefined });
   }
@@ -1252,8 +1428,8 @@
     if (!ui) return;
     ui.painel.dataset.estado = g.estado;
     ui.textoEspera.textContent = g.estado === 'iniciando' ? 'Confirme no Chrome…' : 'Salvando…';
-    if (g.estado === 'gravando') {
-      ui.tempo.textContent = C.formatarTempo(Date.now() - g.inicio);
+    if (captando()) {
+      ui.tempo.textContent = C.formatarTempo(Date.now() - g.gravandoDesde);
       const s = { desligadas: 'desligadas', ligando: 'esperando' }[legendasAgora()] || situacaoDasLegendas();
       const n = [...g.falas.values()].filter((f) => f.texto).length;
       const texto = TEXTOS_LEGENDA[s] || '';
@@ -1286,12 +1462,14 @@
       // gravando, o botão de sair pode sumir por um instante; fora disso, quem saiu não precisa ler que ela "parou"
       naChamada: gravando ? foraDaChamada < 2 : estaNaChamada(),
       jaGravou,
+      soTexto: g.soTexto,
+      avisados: g.avisados,
       legendas: legendasAgora(),
       falas: [...g.falas.values()].filter((f) => f.texto).length,
       semFalaMs: g.ultimaFalaEm ? agora - g.ultimaFalaEm : 0,
       microfone: !gravando ? '' : trilhaDoMic?.readyState !== 'live' ? 'sem' : microfoneMudo() ? 'mudo' : 'ok',
       paradoMs: gravando ? agora - g.ultimoPedacoEm : 0,
-      erroAoGuardar: gravando && agora - g.erroEm < 60000 ? g.erroAoGuardar : '',
+      erroAoGuardar: captando() && agora - g.erroEm < 60000 ? g.erroAoGuardar : '',
       ...crm,
     };
   }
@@ -1303,6 +1481,9 @@
     diagnostico: () => copiarDiagnostico(),
     conectar: () => chrome.runtime.sendMessage({ tipo: 'conectar-conta', por: 'crm' }).catch(() => {}),
     recolher: () => recolherAviso(),
+    avisar: () => avisarNoChatComRetorno(),
+    transcrever: () => (esconderBalao(), voltarATranscrever()),
+    'nao-transcrever': () => pararDeTranscrever(),
   };
 
   function recolherAviso() {
@@ -1353,7 +1534,7 @@
     a.caixa.dataset.tom = d.tom;
     a.caixa.dataset.situacao = d.chave;
     a.caixa.classList.toggle('recolhido', aviso.recolhido === d.chave);
-    const tempo = d.tempo ? C.formatarTempo(agora - g.inicio) : '';
+    const tempo = d.tempo ? C.formatarTempo(agora - g.gravandoDesde) : '';
     escrever(a.titulo, d.titulo);
     escrever(a.textoCurto, d.curto);
     escrever(a.tempo, tempo);
@@ -1433,15 +1614,16 @@
   document.addEventListener(
     'click',
     (e) => {
-      if (g.estado !== 'gravando') return;
+      const vivo = () => ['gravando', 'transcrevendo'].includes(g.estado);
+      if (!vivo()) return;
       const botao = e.target?.closest?.('button, [role="button"], [role="menuitem"]');
       if (!botao || !SAIR.test(botao.getAttribute('aria-label') || botao.textContent || '')) return;
       const ate = Date.now() + 5000;
       const conferir = setInterval(() => {
-        if (g.estado !== 'gravando' || Date.now() > ate) clearInterval(conferir);
+        if (!vivo() || Date.now() > ate) clearInterval(conferir);
         else if (!estaNaChamada()) {
           clearInterval(conferir);
-          parar('saiu');
+          g.estado === 'gravando' ? parar('saiu') : pararTexto('saiu');
         }
       }, 250);
     },
@@ -1457,10 +1639,12 @@
     if (estaNaChamada()) {
       foraDaChamada = 0;
       if (!host) montar();
+      if (podeTranscreverSozinho()) comecarTranscricao();
     } else if (host) {
       foraDaChamada++;
       if (foraDaChamada >= 2) {
         if (g.estado === 'gravando') parar('saiu'); // saiu da reunião = para e salva
+        else if (g.soTexto) pararTexto('saiu');
         else if (g.estado === 'pronto') desmontar();
       }
     }

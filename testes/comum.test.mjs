@@ -289,8 +289,79 @@ test('aviso: entrou e não gravou, diz tudo o que falta e oferece gravar', () =>
 test('aviso: legenda ligada sem gravar não passa por transcrição', () => {
   const a = C.avisoDaReuniao({ estado: 'pronto', legendas: 'ligadas' });
   assert.equal(itemDo(a, 'Transcrição').bem, false);
-  assert.match(itemDo(a, 'Legendas do Meet').texto, /sem gravar nada fica guardado/);
+  assert.match(itemDo(a, 'Legendas do Meet').texto, /nada está sendo guardado/);
   assert.equal(a.itens.length, 3); // sem resposta sobre a conta, não inventa nada
+});
+
+const transcrevendo = { estado: 'transcrevendo', legendas: 'ligadas', falas: 2, semFalaMs: 1000 };
+
+test('aviso: a transcrição começou sozinha, e o vídeo que falta continua em destaque', () => {
+  const a = C.avisoDaReuniao({ ...transcrevendo, lead: 'Padaria do Zé' });
+  assert.match(a.titulo, /Transcrevendo, mas o vídeo NÃO está sendo gravado/);
+  assert.equal(a.recolheSozinho, undefined);
+  assert.equal(itemDo(a, 'Vídeo e áudio').bem, false);
+  assert.equal(itemDo(a, 'Transcrição').bem, true);
+  assert.equal(itemDo(a, 'Transcrição').acao.tipo, 'nao-transcrever');
+  assert.equal(itemDo(a, 'Participantes').acao.tipo, 'avisar');
+  assert.match(itemDo(a, 'CRM').texto, /vai para a ficha de Padaria do Zé/);
+  assert.deepEqual(a.acoes.map((x) => x.tipo), ['gravar', 'recolher']);
+  assert.equal(itemDo(C.avisoDaReuniao({ ...transcrevendo, avisados: true }), 'Participantes').acao, undefined);
+  // enquanto as legendas ligam, é o mesmo aviso: quem já recolheu não o vê crescer de novo
+  const l = C.avisoDaReuniao({ ...transcrevendo, legendas: 'ligando', falas: 0 });
+  assert.equal(l.chave, a.chave);
+  assert.match(l.titulo, /Ligando a transcrição/);
+});
+
+test('aviso: sem legendas não há nem transcrição, e ele não diz o contrário', () => {
+  for (const legendas of ['desligadas', 'sem-leitura']) {
+    const a = C.avisoDaReuniao({ ...transcrevendo, legendas });
+    assert.equal(a.titulo, 'Esta reunião NÃO está sendo gravada nem transcrita', legendas);
+    assert.equal(a.tom, 'perigo');
+    assert.equal(itemDo(a, 'Transcrição').bem, false);
+    assert.equal(a.acoes[0].tipo, 'gravar');
+    assert.equal(a.acoes[1].tipo, legendas === 'desligadas' ? 'legendas' : 'diagnostico');
+  }
+  assert.match(C.avisoDaReuniao({ ...transcrevendo, erroAoGuardar: 'disco cheio' }).titulo, /NÃO estar sendo guardada/);
+});
+
+test('aviso: esperando o Compartilhar no meio da transcrição, diz que ela continua', () => {
+  assert.match(C.avisoDaReuniao({ estado: 'iniciando', legendas: 'ligadas', soTexto: true }).frase, /A transcrição continua/);
+  assert.doesNotMatch(C.avisoDaReuniao({ estado: 'iniciando', legendas: 'ligadas' }).frase, /transcrição continua/);
+});
+
+test('a transcrição continua na mesma reunião só se for a mesma sala, sem vídeo e de agora há pouco', () => {
+  const agora = 10_000_000_000;
+  const r = { codigo: 'abc-defg-hij', modo: 'texto', status: 'pronta', inicio: agora - 3_600_000, fim: agora - 60_000, ultimoSinalEm: agora - 60_000 };
+  assert.equal(C.podeContinuar(r, 'abc-defg-hij', agora), true);
+  assert.equal(C.podeContinuar(r, 'zzz-zzzz-zzz', agora), false);
+  assert.equal(C.podeContinuar({ ...r, codigo: '' }, '', agora), false);
+  assert.equal(C.podeContinuar({ ...r, modo: 'video' }, 'abc-defg-hij', agora), false);
+  assert.equal(C.podeContinuar({ ...r, fim: agora - 16 * 60_000 }, 'abc-defg-hij', agora), false);
+  // com sinal recente, está aberta em outra aba; sem ele, o Chrome fechou no meio
+  assert.equal(C.podeContinuar({ ...r, status: 'gravando', fim: undefined, ultimoSinalEm: agora - 5_000 }, 'abc-defg-hij', agora), false);
+  assert.equal(C.podeContinuar({ ...r, status: 'gravando', fim: undefined, ultimoSinalEm: agora - 90_000 }, 'abc-defg-hij', agora), true);
+});
+
+test('"Não transcrever" vale para a sala, por algumas horas', () => {
+  const agora = 10_000_000_000;
+  assert.equal(C.naoTranscreverAinda({ sala: 'abc', em: agora - 60_000 }, 'abc', agora), true);
+  assert.equal(C.naoTranscreverAinda({ sala: 'abc', em: agora - 60_000 }, 'outra', agora), false);
+  assert.equal(C.naoTranscreverAinda({ sala: 'abc', em: agora - 23 * 3_600_000 }, 'abc', agora), false); // a reunião de amanhã, no mesmo link
+  assert.equal(C.naoTranscreverAinda(null, 'abc', agora), false);
+});
+
+test('o vídeo pode começar no meio: a duração e as falas dele contam dali', () => {
+  const falas = [{ id: 0, inicioMs: 1000, fimMs: 5000 }, { id: 1, inicioMs: 70_000, fimMs: 80_000 }];
+  assert.equal(C.duracaoDoVideo({ duracaoMs: 100_000, videoDesdeMs: 60_000 }), 40_000);
+  assert.equal(C.duracaoDoVideo({ duracaoMs: 100_000 }), 100_000);
+  assert.deepEqual(C.falasNoTempoDoVideo({ videoDesdeMs: 60_000 }, falas).map((f) => [f.inicioMs, f.fimMs]), [[0, 0], [10_000, 20_000]]);
+  assert.equal(C.falasNoTempoDoVideo({}, falas), falas);
+  const inicio = new Date(2026, 11, 30, 10, 0).getTime();
+  const txt = C.transcricaoEmTexto({ titulo: 'T', inicio, duracaoMs: 100_000, videoDesdeMs: 62_400 }, [{ quem: 'Ana', texto: 'Oi', inicioMs: 1000, fimMs: 5000 }]);
+  assert.match(txt, /O vídeo começa em: 01:02/);
+  assert.equal(C.lerTranscricaoEmTexto(txt).videoDesdeMs, 62_000);
+  assert.equal(C.lerTranscricaoEmTexto(txt).falas.length, 1);
+  assert.equal(C.lerTranscricaoEmTexto(C.transcricaoEmTexto({ titulo: 'T', inicio, duracaoMs: 1000 }, [])).videoDesdeMs, undefined);
 });
 
 test('aviso: tudo certo encolhe sozinho; ligando as legendas, ainda não', () => {

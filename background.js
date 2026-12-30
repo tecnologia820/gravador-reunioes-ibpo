@@ -1,6 +1,7 @@
 /*
  * Service worker do Gravador de Reuniões iBPO.
- *  - recebe da aba do Meet os pedaços da gravação e as falas, e guarda no banco local;
+ *  - recebe da aba do Meet os pedaços da gravação e as falas, e guarda no banco local (desde a 1.0.17,
+ *    a transcrição começa sozinha: a reunião pode ter só as falas, e o vídeo pode entrar no meio dela);
  *  - ao terminar, grava a duração no arquivo e salva as cópias em Downloads/Reuniões iBPO,
  *    recomeçando sozinho a que parar no meio (desde a 1.0.7);
  *  - fecha gravações que ficaram pela metade (aba ou Chrome fechados no meio);
@@ -42,10 +43,10 @@ function avisarTelas(id) {
   }, 1500);
 }
 
-function marcarAba(tabId, gravando) {
+function marcarAba(tabId, modo) {
   if (tabId == null) return;
-  chrome.action.setBadgeText({ tabId, text: gravando ? 'REC' : '' }).catch(() => {});
-  if (gravando) chrome.action.setBadgeBackgroundColor({ tabId, color: '#d93025' }).catch(() => {});
+  chrome.action.setBadgeText({ tabId, text: modo === 'texto' ? 'TXT' : modo ? 'REC' : '' }).catch(() => {});
+  if (modo) chrome.action.setBadgeBackgroundColor({ tabId, color: modo === 'texto' ? '#1a73e8' : '#d93025' }).catch(() => {});
 }
 
 function deBase64(texto) {
@@ -57,10 +58,31 @@ function deBase64(texto) {
 
 // ---------------------------------------------------------------- gravação
 
+/** A que tem só o texto continua a mesma depois de recarregar a página, cair ou o computador dormir. */
+const seguir = (r) => ({ ...r, ...(r.status === 'pronta' && r.modo === 'texto' ? { status: 'gravando', fim: undefined, motivoDoFim: undefined, automatico: undefined } : {}), ultimoSinalEm: Date.now() });
+
+async function transcricaoDaSala(sala) {
+  const abertas = (await db.listarReunioes()).filter((r) => C.podeContinuar(r, sala));
+  const r = abertas.sort((a, b) => b.inicio - a.inicio)[0];
+  if (!r) return null;
+  const falas = await db.lerFalas(r.id);
+  return { id: r.id, inicio: r.inicio, proximaFala: falas.reduce((m, f) => Math.max(m, f.id + 1), 0) };
+}
+
+/** A pessoa clicou em Gravar no meio da transcrição: o vídeo entra na mesma reunião. */
+async function entrarVideo(reuniao) {
+  const agora = Date.now();
+  await db.atualizarReuniao(reuniao.id, (r) => ({ ...seguir(r), modo: 'video', mime: reuniao.mime || 'video/webm', videoDesdeMs: Math.max(0, Number(reuniao.videoDesdeMs) || 0), avisos: reuniao.avisos || [], ultimoPedacoEm: agora }));
+  avisarTelas(reuniao.id);
+}
+
 async function registrarInicio(reuniao, retomando) {
   const existente = await db.lerReuniao(reuniao.id);
   if (existente) {
-    if (retomando && existente.status !== 'pronta') {
+    if (retomando && existente.modo === 'texto') {
+      await db.atualizarReuniao(reuniao.id, seguir);
+      avisarTelas(reuniao.id);
+    } else if (retomando && existente.status !== 'pronta') {
       await db.salvarReuniao({ ...existente, status: 'gravando', ultimoSinalEm: Date.now() });
     }
     return;
@@ -71,8 +93,9 @@ async function registrarInicio(reuniao, retomando) {
     codigo: reuniao.codigo || '',
     url: reuniao.url || '',
     inicio: reuniao.inicio || Date.now(),
-    modo: reuniao.modo === 'audio' ? 'audio' : 'video',
-    mime: reuniao.mime || 'video/webm',
+    modo: ['audio', 'texto'].includes(reuniao.modo) ? reuniao.modo : 'video',
+    mime: reuniao.modo === 'texto' ? '' : reuniao.mime || 'video/webm',
+    ...(reuniao.videoDesdeMs > 0 ? { videoDesdeMs: reuniao.videoDesdeMs } : {}),
     status: 'gravando',
     tamanho: 0,
     pedacos: 0,
@@ -136,7 +159,7 @@ async function guardarFalas(id, falas) {
     const pessoas = new Set(r.participantes || []);
     for (const f of limpas) if (f.quem) pessoas.add(f.quem);
     const maior = limpas.reduce((m, f) => Math.max(m, f.id + 1), r.totalFalas || 0);
-    return { ...r, participantes: [...pessoas], totalFalas: maior, ultimoSinalEm: Date.now() };
+    return { ...seguir(r), participantes: [...pessoas], totalFalas: maior };
   });
   avisarTelas(id);
 }
@@ -147,14 +170,16 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
   const pedacos = await db.lerPedacos(id);
   const fim = Math.max(r.ultimoSinalEm || 0, r.inicio);
   const duracao = Number(duracaoMs) > 0 ? Number(duracaoMs) : Math.max(0, fim - r.inicio);
+  const doVideo = C.duracaoDoVideo({ duracaoMs: duracao, videoDesdeMs: r.videoDesdeMs });
+  const dispensou = motivo === 'dispensou'; // "Não transcrever": o que já havia não sai daqui sozinho
 
-  if (pedacos.length && /webm/.test(r.mime) && duracao > 0) {
-    const novo = await blobComDuracao(pedacos[0].blob, duracao);
+  if (pedacos.length && /webm/.test(r.mime) && doVideo > 0) {
+    const novo = await blobComDuracao(pedacos[0].blob, doVideo);
     if (novo) await db.salvarPedaco(id, pedacos[0].seq, novo);
   }
   const leves = await db.lerPedacosLeves(id);
-  if (leves.length && duracao > 0) {
-    const novo = await blobComDuracao(leves[0].blob, duracao);
+  if (leves.length && doVideo > 0) {
+    const novo = await blobComDuracao(leves[0].blob, doVideo);
     if (novo) await db.salvarPedacoLeve(id, leves[0].seq, novo);
   }
   const falas = await db.lerFalas(id);
@@ -180,9 +205,9 @@ async function finalizar(id, { motivo, duracaoMs, titulo } = {}) {
     const nova = terminada(x);
     return {
       ...nova,
-      copias: copias.copiasAoTerminar(nova, config),
-      automatico: automatico.automaticoAoTerminar(nova, config, temChave),
-      ...(nova.nuvem ? { nuvem: naNuvem.nuvemAoTerminar(nova) } : {}),
+      copias: dispensou ? nova.copias : copias.copiasAoTerminar(nova, config),
+      automatico: dispensou ? undefined : automatico.automaticoAoTerminar(nova, config, temChave),
+      ...(nova.nuvem ? { nuvem: dispensou ? naNuvem.escolher(nova.nuvem, false) : naNuvem.nuvemAoTerminar(nova) } : {}),
     };
   });
   avisarTelas(id);
@@ -267,6 +292,7 @@ async function marcarPronta(r, parte, c, item) {
     if (!x.copias?.[parte]) return x;
     const nova = { ...x, copias: { ...x.copias, [parte]: { estado: 'pronta', nome, downloadId: c.downloadId, em: Date.now() } } };
     // "Mostrar na pasta" aponta para o vídeo completo; o leve só vale enquanto ele não chega
+    if (parte === 'transcricao') nova.arquivoDaTranscricao = nome;
     if (parte === 'completo' || (parte === 'leve' && !copias.temCopia(x, 'completo'))) Object.assign(nova, { downloadId: c.downloadId, arquivoNoPc: nome });
     return nova;
   });
@@ -306,7 +332,7 @@ async function passoDasCopias() {
   }
   // 2. Começa a próxima.
   const reunioes = await db.listarReunioes();
-  const proxima = ocupado ? null : copias.proximaCopia(reunioes, { gravando: await gravandoAgora() });
+  const proxima = ocupado ? null : copias.proximaCopia(reunioes, { gravando: await gravandoAgora({ soVideo: true }) });
   if (proxima) await comecarCopia(proxima.id, proxima.parte);
   // 3. Enquanto faltar alguma, um alarme garante que ela não fica esquecida.
   if (proxima || reunioes.some(copias.algumaAtiva)) {
@@ -459,8 +485,12 @@ async function tirarDaNuvem(r) {
 }
 
 /** "Não enviar esta reunião", "Tirar da nuvem" e "Enviar para a nuvem". */
-async function escolherNuvem(id, enviar) {
-  const r = await db.atualizarReuniao(id, (x) => ({ ...x, nuvem: naNuvem.escolher(x.nuvem, enviar) }));
+async function escolherNuvem(id, enviar, { esperar = false } = {}) {
+  const r = await db.atualizarReuniao(id, (x) => {
+    const nova = naNuvem.escolher(x.nuvem, enviar);
+    // "Voltar a transcrever": a reunião não acabou, então vai quando terminar
+    return { ...x, nuvem: esperar && enviar ? { ...nova, naoAntesDe: Date.now() + naNuvem.ESPERA_AO_TERMINAR_MS } : nova };
+  });
   if (!r) throw new Error('a reunião não está mais na lista');
   avisarTelas(id);
   continuarNuvem();
@@ -507,7 +537,9 @@ async function comecarCopia(id, parte) {
 
 async function baixarCopia(r, parte, url) {
   const nome = nomeDaCopia(r, parte);
-  const downloadId = await chrome.downloads.download({ url, filename: nome, conflictAction: 'uniquify', saveAs: false });
+  // A transcrição que continuou depois de recarregar a página fica no lugar da que já tinha sido salva.
+  const conflictAction = parte === 'transcricao' && r.arquivoDaTranscricao === nome ? 'overwrite' : 'uniquify';
+  const downloadId = await chrome.downloads.download({ url, filename: nome, conflictAction, saveAs: false });
   await marcarCopia(r.id, parte, (c) => ({ ...c, estado: 'baixando', nome, downloadId, ...(url.startsWith('blob:') ? { url } : {}) }));
   copiarDeNovo = true; // o download pequeno pode ter terminado antes de o banco saber o número dele
 }
@@ -634,8 +666,16 @@ chrome.runtime.onConnect.addListener((porta) => {
     if (msg.tipo === 'inicio' || msg.tipo === 'retomar') {
       reuniaoId = msg.reuniao?.id;
       if (!reuniaoId) return;
-      marcarAba(tabId, true);
+      encerrou = false; // "Voltar a transcrever" pode usar a mesma ligação
+      marcarAba(tabId, msg.reuniao.modo || 'video');
       enfileirar(() => registrarInicio(msg.reuniao, msg.tipo === 'retomar'));
+    } else if (msg.tipo === 'video' && reuniaoId && msg.reuniao?.id === reuniaoId) {
+      marcarAba(tabId, 'video');
+      enfileirar(() => entrarVideo(msg.reuniao));
+    } else if (msg.tipo === 'sinal' && reuniaoId) {
+      // só texto: sem ninguém falando, nada chegaria, e a reunião pareceria abandonada
+      const id = reuniaoId;
+      enfileirar(() => db.atualizarReuniao(id, seguir));
     } else if (msg.tipo === 'pedaco' && reuniaoId) {
       enfileirar(() => (msg.leve ? guardarPedacoLeve(reuniaoId, msg) : guardarPedaco(reuniaoId, msg)));
     } else if (msg.tipo === 'falas' && reuniaoId) {
@@ -651,7 +691,7 @@ chrome.runtime.onConnect.addListener((porta) => {
         const r = await finalizar(id, { motivo: msg.motivo, duracaoMs: msg.duracaoMs, titulo: msg.titulo });
         const vaiParaANuvem = r?.nuvem?.estado === 'pendente' && Boolean(r.totalFalas || r.automatico) && Boolean(await nuvem.lerSessao());
         responder({ tipo: 'salva', id, totalFalas: r?.totalFalas || 0, vaiParaANuvem, lead: r?.lead?.nome || '' });
-        await salvarNoPc(id).catch((e) => console.warn('[Gravador] cópia no PC', e));
+        if (msg.motivo !== 'dispensou') await salvarNoPc(id).catch((e) => console.warn('[Gravador] cópia no PC', e));
       });
     }
   });
@@ -706,6 +746,16 @@ async function leadDaSala(sala) {
   return { semConta: true };
 }
 
+/** "Apagar o que foi escrito", no Meet. Nunca apaga a que ainda está em andamento, nem a que tem vídeo. */
+async function apagarTranscricao(id) {
+  const r = await db.lerReuniao(id);
+  if (!r) return;
+  if (r.status !== 'pronta' || r.modo !== 'texto') throw new Error('esta reunião não pode ser apagada por aqui');
+  await db.apagarReuniao(id, naNuvem.restoDaApagada);
+  avisarTelas(id);
+  continuarNuvem(); // se alguma parte já tinha ido, sai de lá também
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   if (!msg || msg.alvo === 'offscreen') return false;
   if (msg.tipo === 'abrir-reunioes') {
@@ -714,6 +764,16 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   }
   if (msg.tipo === 'lead-da-sala' && msg.sala) {
     leadDaSala(msg.sala).then(responder, () => responder(null));
+    return true;
+  }
+  if (msg.tipo === 'transcricao-da-sala' && msg.sala) {
+    transcricaoDaSala(msg.sala).then(responder, () => responder(null));
+    return true;
+  }
+  if (msg.tipo === 'apagar-transcricao' && msg.id) {
+    apagarTranscricao(msg.id)
+      .then(() => responder({ ok: true }))
+      .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
     return true;
   }
   if (msg.tipo === 'conectar-conta' && Object.hasOwn(nuvem.CONECTAR, msg.por)) {
@@ -763,7 +823,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
     return false;
   }
   if (msg.tipo === 'nuvem-escolher' && msg.id) {
-    escolherNuvem(msg.id, msg.enviar === true)
+    escolherNuvem(msg.id, msg.enviar === true, { esperar: msg.esperar === true })
       .then(() => responder({ ok: true }))
       .catch((e) => responder({ ok: false, erro: String(e?.message || e) }));
     return true;
@@ -791,9 +851,9 @@ chrome.action.onClicked.addListener(() => abrirReunioes());
 
 // ------------------------------------------------------------- atualização
 
-async function gravandoAgora() {
+async function gravandoAgora({ soVideo = false } = {}) {
   const reunioes = await db.listarReunioes();
-  return reunioes.some((r) => r.status === 'gravando' && Date.now() - (r.ultimoSinalEm || r.inicio) < SEM_SINAL_MS);
+  return reunioes.some((r) => r.status === 'gravando' && !(soVideo && r.modo === 'texto') && Date.now() - (r.ultimoSinalEm || r.inicio) < SEM_SINAL_MS);
 }
 
 async function procurarAtualizacao({ abrirTela }) {

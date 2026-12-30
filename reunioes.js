@@ -48,6 +48,7 @@ const estado = {
 
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONES = {
+  texto: 'M3 18h12v-2H3zM3 6v2h18V6zm0 7h18v-2H3z',
   video: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z',
   lead: 'M20 6h-4V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10-2h4v2h-4zm10 15H4V8h16z',
   mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z',
@@ -209,11 +210,14 @@ function nomeDoGrupo(ms) {
 }
 
 const INCOMPLETA = new Set(['aba-fechada', 'interrompida', 'erro']);
+// A que tem só o texto não fica pela metade: fechar a aba é um jeito normal de sair, e ela vai até ali.
+const ficouIncompleta = (r) => r.modo !== 'texto' && INCOMPLETA.has(r.motivoDoFim);
+const iconeDoModo = (r) => icone(r.modo === 'texto' ? 'texto' : r.modo === 'audio' ? 'mic' : 'video');
 
 function itemDaLista(r) {
   let chip = null;
-  if (r.status === 'gravando') chip = el('span', { class: 'chip chip-gravando', texto: 'Gravando' });
-  else if (INCOMPLETA.has(r.motivoDoFim)) chip = el('span', { class: 'chip chip-alerta', texto: 'Incompleta' });
+  if (r.status === 'gravando') chip = el('span', { class: 'chip chip-gravando', texto: r.modo === 'texto' ? 'Transcrevendo' : 'Gravando' });
+  else if (ficouIncompleta(r)) chip = el('span', { class: 'chip chip-alerta', texto: 'Incompleta' });
   const partes = [new Date(r.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })];
   if (r.status === 'pronta' && r.duracaoMs) partes.push(C.formatarDuracao(r.duracaoMs));
   const n = (r.participantes || []).length;
@@ -222,7 +226,7 @@ function itemDaLista(r) {
     'button',
     { class: 'item', 'aria-current': String(r.id === estado.id), onclick: () => selecionar(r.id) },
     el('div', { class: 'item-topo' }, el('span', { class: 'item-titulo', texto: r.titulo, title: r.titulo }), chip),
-    el('div', { class: 'item-meta' }, icone(r.modo === 'audio' ? 'mic' : 'video'), partes.join(' · ')),
+    el('div', { class: 'item-meta' }, iconeDoModo(r), partes.join(' · ')),
     r.lead && el('div', { class: 'item-lead', title: 'Lead no CRM' }, icone('lead'), el('span', { texto: r.lead.nome })),
   );
   if (estado.busca) {
@@ -388,14 +392,14 @@ function renderBoasVindas() {
         el(
           'ol',
           { class: 'passos' },
-          el('li', {}, el('div', {}, el('strong', { texto: 'Entre numa reunião do Google Meet' }), el('span', { texto: 'Quando você estiver na chamada, o botão da iBPO aparece no canto de baixo, à esquerda (dá para arrastar).' }))),
+          el('li', {}, el('div', {}, el('strong', { texto: 'Entre numa reunião do Google Meet' }), el('span', { texto: 'A transcrição começa sozinha, e um aviso no alto da tela mostra o que está sendo guardado. O botão da iBPO fica no canto de baixo, à esquerda (dá para arrastar).' }))),
           el(
             'li',
             {},
             el(
               'div',
               {},
-              el('strong', {}, 'Clique em ', el('span', { class: 'botao-gravar-exemplo', texto: 'Gravar' })),
+              el('strong', {}, 'Para ter o vídeo, clique em ', el('span', { class: 'botao-gravar-exemplo', texto: 'Gravar' })),
               el('span', { texto: 'O Chrome pergunta se pode compartilhar esta guia: deixe ligado “Compartilhar áudio da guia” e clique em Compartilhar. As legendas do Meet são ligadas sozinhas, porque a transcrição sai delas.' }),
             ),
           ),
@@ -405,7 +409,7 @@ function renderBoasVindas() {
           'div',
           { class: 'dica' },
           icone('dica'),
-          el('span', { texto: 'Avise os participantes que a reunião está sendo gravada. Ao começar a gravar, o balão do gravador tem o botão “Avisar no chat”, que escreve esse aviso no Meet para você (dá para deixar automático nos Ajustes).' }),
+          el('span', { texto: 'Avise os participantes que a reunião está sendo gravada ou transcrita. O botão “Avisar no chat” escreve esse aviso no Meet para você (dá para deixar automático nos Ajustes). Reunião particular? Clique em “Não transcrever” no aviso do alto da tela.' }),
         ),
       ),
     ),
@@ -469,7 +473,7 @@ function preencherCabecalho(r) {
   const ui = estado.ui;
   if (document.activeElement !== ui.titulo) ui.titulo.value = r.titulo;
   const meta = [el('span', {}, icone('data'), C.formatarData(r.inicio))];
-  if (r.status === 'gravando') meta.push(el('span', { class: 'chip chip-gravando', texto: 'Gravando agora' }));
+  if (r.status === 'gravando') meta.push(el('span', { class: 'chip chip-gravando', texto: r.modo === 'texto' ? 'Transcrevendo agora' : 'Gravando agora' }));
   else meta.push(el('span', {}, icone('relogio'), C.formatarDuracao(r.duracaoMs)));
   const guardado = C.tamanhoGuardado(r);
   if (guardado) meta.push(el('span', { title: 'Espaço que esta reunião ocupa na extensão' }, icone('disco'), C.formatarTamanho(guardado)));
@@ -483,8 +487,10 @@ function preencherCabecalho(r) {
       ),
     );
   } else {
-    meta.push(el('span', {}, icone(r.modo === 'audio' ? 'mic' : 'video'), r.modo === 'audio' ? 'Só áudio' : 'Vídeo e áudio'));
+    meta.push(el('span', {}, iconeDoModo(r), { texto: 'Só transcrição', audio: 'Só áudio' }[r.modo] || 'Vídeo e áudio'));
   }
+  // O vídeo começou depois da transcrição: sem isto, os tempos das falas não bateriam com os do vídeo.
+  if (r.videoDesdeMs >= 1000 && !r.semMidia) meta.push(el('span', { title: 'A transcrição começou sozinha, antes de alguém clicar em Gravar' }, `Vídeo a partir de ${C.formatarTempo(r.videoDesdeMs)}`));
   const comLead = leadDaReuniao(r);
   if (comLead) meta.push(comLead);
   ui.meta.replaceChildren(...meta);
@@ -502,7 +508,7 @@ function leadDaReuniao(r) {
 
 function preencherFaixas(r) {
   const faixas = [];
-  if (r.motivoDoFim === 'aba-fechada' || r.motivoDoFim === 'interrompida') {
+  if (ficouIncompleta(r) && r.motivoDoFim !== 'erro') {
     faixas.push('A aba do Meet (ou o Chrome) foi fechada antes de parar a gravação: ela vai até onde chegou.');
   }
   if (r.motivoDoFim === 'erro') faixas.push('A gravação parou por um erro do navegador: ela vai até onde chegou.');
@@ -530,14 +536,18 @@ async function carregarMidia(r) {
   const caixa = estado.ui.midia;
   caixa.className = 'midia';
   if (r.status === 'gravando') {
-    caixa.replaceChildren(avisoDeMidia('Gravando agora', 'O vídeo aparece aqui quando a reunião terminar. A transcrição ao lado já vai sendo preenchida.'));
+    caixa.replaceChildren(
+      r.modo === 'texto'
+        ? avisoDeMidia('Transcrevendo, sem vídeo', 'Para gravar também o vídeo, clique em Gravar na aba do Meet. A transcrição ao lado já vai sendo preenchida.')
+        : avisoDeMidia('Gravando agora', 'O vídeo aparece aqui quando a reunião terminar. A transcrição ao lado já vai sendo preenchida.'),
+    );
     return;
   }
   if (r.semMidia) {
     caixa.replaceChildren(
       avisoDeMidia(
-        'Sem vídeo nesta tela',
-        r.arquivoNoPc ? 'O arquivo foi tirado daqui para liberar espaço; a cópia está em Downloads › Reuniões iBPO.' : 'Esta reunião ficou só com a transcrição.',
+        r.modo === 'texto' ? 'Só a transcrição' : 'Sem vídeo nesta tela',
+        r.modo === 'texto' ? 'O vídeo desta reunião não foi gravado: ninguém clicou em Gravar.' : r.arquivoNoPc ? 'O arquivo foi tirado daqui para liberar espaço; a cópia está em Downloads › Reuniões iBPO.' : 'Esta reunião ficou só com a transcrição.',
       ),
     );
     return;
@@ -808,7 +818,7 @@ function destacarFalaAtual() {
   const m = estado.midia;
   if (!m || !Number.isFinite(m.duration) || m.currentTime > m.duration) return;
   // Antes de dar play não há "fala atual".
-  const i = m.paused && m.currentTime === 0 ? -1 : falaAtualIndice(m.currentTime * 1000 + 300);
+  const i = m.paused && m.currentTime === 0 ? -1 : falaAtualIndice((atual()?.videoDesdeMs || 0) + m.currentTime * 1000 + 300);
   const li = i >= 0 ? estado.itensDeFala[i].li : null;
   if (li === falaDestacada) return;
   falaDestacada?.classList.remove('atual');
@@ -823,7 +833,7 @@ function destacarFalaAtual() {
 function irPara(ms) {
   const m = estado.midia;
   if (!m) return;
-  m.currentTime = Math.max(0, ms / 1000 - 0.5);
+  m.currentTime = Math.max(0, (ms - (atual()?.videoDesdeMs || 0)) / 1000 - 0.5);
   m.play().catch(() => {});
 }
 
@@ -863,19 +873,20 @@ function renderFalas() {
   for (const f of falas) {
     const continua = !busca && anterior && anterior.quem === f.quem && f.inicioMs - (anterior.fimMs || anterior.inicioMs) < 60000;
     const tempo = C.formatarTempo(f.inicioMs);
+    const antesDoVideo = podeTocar && (f.fimMs || f.inicioMs) < (r?.videoDesdeMs || 0);
     const li = el(
       'li',
-      { class: `fala cor-${C.corDaPessoa(f.quem)}${continua ? ' continua' : ''}${podeTocar ? ' clicavel' : ''}` },
+      { class: `fala cor-${C.corDaPessoa(f.quem)}${continua ? ' continua' : ''}${podeTocar && !antesDoVideo ? ' clicavel' : ''}` },
       el('span', { class: 'avatar', texto: C.iniciais(f.quem) }),
       el(
         'div',
         {},
-        el('div', { class: 'fala-cabeca' }, el('span', { class: 'fala-quem-nome', texto: f.quem }), el('button', { class: 'tempo', type: 'button', texto: tempo, title: 'Ir para este momento' })),
+        el('div', { class: 'fala-cabeca' }, el('span', { class: 'fala-quem-nome', texto: f.quem }), el('button', { class: 'tempo', type: 'button', texto: tempo, title: antesDoVideo ? 'Dito antes de o vídeo começar' : 'Ir para este momento' })),
         el('p', { 'data-tempo': tempo }, busca ? marcar(f.texto, busca) : f.texto),
       ),
     );
     li.addEventListener('click', () => {
-      if (window.getSelection()?.toString()) return; // selecionando texto para copiar
+      if (antesDoVideo || window.getSelection()?.toString()) return; // selecionando texto para copiar
       irPara(f.inicioMs);
     });
     itens.push(li);
@@ -1442,7 +1453,7 @@ async function gerarLeveDaReuniao(id, aoProgredir) {
   try {
     const res = await converterParaLeve(
       pedacosDosBlobs(pedacos.map((p) => p.blob)),
-      { duracaoMs: r.duracaoMs, aoProgredir, cancelado: () => tarefa.cancelar },
+      { duracaoMs: C.duracaoDoVideo(r), aoProgredir, cancelado: () => tarefa.cancelar },
     );
     await conferirArquivo(res.blob, res.duracaoMs, { video: res.largura > 0 });
     await db.salvarPedacoLeve(id, 0, res.blob);
@@ -1521,10 +1532,10 @@ async function transcrever(r) {
   if (tarefa.rodando) return aviso('Espere terminar o que está em andamento.');
   const chave = await lerChaveDoGemini();
   if (!chave) return abrirAjustes({ avisoDaChave: 'Para transcrever pelo áudio, cole a chave aqui e salve.' });
-  const custo = custoEstimado(r.duracaoMs).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const custo = custoEstimado(C.duracaoDoVideo(r)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const ok = await confirmar(
     'Transcrever pelo áudio?',
-    `O áudio desta reunião (${C.formatarDuracao(r.duracaoMs)}) vai para o Gemini, do Google, usando a sua chave. Custo estimado: US$ ${custo === '0,00' ? '0,01' : custo}, ou nada na chave gratuita.${
+    `O áudio desta reunião (${C.formatarDuracao(C.duracaoDoVideo(r))}) vai para o Gemini, do Google, usando a sua chave. Custo estimado: US$ ${custo === '0,00' ? '0,01' : custo}, ou nada na chave gratuita.${
       estado.falas.length ? ' A transcrição de agora é trocada pela nova.' : ''
     } No fim, ele também resume a reunião.`,
     'Transcrever',
@@ -1609,6 +1620,9 @@ async function importarGrupo(g, aoProgredir, porNome, pasta) {
     }
   }
   const falas = txt?.falas || [];
+  // O vídeo começou no meio da transcrição: a duração do arquivo conta dali.
+  const videoDesdeMs = (video && txt?.videoDesdeMs) || 0;
+  if (videoDesdeMs) duracaoMs = Math.max(txt.duracaoMs || 0, duracaoMs + videoDesdeMs);
   if (!duracaoMs && falas.length) duracaoMs = falas[falas.length - 1].fimMs;
   const arquivo = g.video?.nome || g.transcricao;
   if (falas.length) await db.salvarFalas(id, falas);
@@ -1621,6 +1635,7 @@ async function importarGrupo(g, aoProgredir, porNome, pasta) {
     fim: g.inicio + duracaoMs,
     duracaoMs,
     modo: g.video?.audio ? 'audio' : 'video',
+    ...(videoDesdeMs ? { videoDesdeMs } : {}),
     status: 'pronta',
     motivoDoFim: 'importada',
     importadaEm: Date.now(),
@@ -1676,6 +1691,7 @@ async function abrirAjustes({ avisoDaChave = '' } = {}) {
   f.copiaCompleta.disabled = !c.salvarNoPc;
   f.soLeveDepoisDeDias.checked = c.soLeveDepoisDeDias !== false;
   f.seuNome.value = c.seuNome;
+  f.transcreverSozinho.checked = c.transcreverSozinho !== false;
   f.avisarNoChat.checked = c.avisarNoChat;
   f.textoDoAviso.value = c.textoDoAviso;
   f.chaveDoGemini.value = (await lerChaveDoGemini()) || '';
@@ -1698,6 +1714,7 @@ async function salvarAjustes() {
     soLeveDepoisDeDias: f.soLeveDepoisDeDias.checked,
     automatico: f.automatico.checked,
     seuNome: f.seuNome.value.trim(),
+    transcreverSozinho: f.transcreverSozinho.checked,
     avisarNoChat: f.avisarNoChat.checked,
     textoDoAviso: f.textoDoAviso.value.trim() || C.CONFIG_PADRAO.textoDoAviso,
   };
